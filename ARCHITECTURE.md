@@ -1,0 +1,87 @@
+# Heracles architecture
+
+Heracles is a private web dashboard for job outreach to India-based Seed to Series A B2B software and AI startups. It prioritizes Applied AI engineering, with software and backend roles also in scope. A company without an open role qualifies only when public evidence and the candidate's work support a specific pitch.
+
+## Deployment
+
+```mermaid
+flowchart LR
+    Owner[Operator] --> Access[Cloudflare Access]
+    Access --> App[Worker and BoardUI dashboard]
+    App --> D1[(D1: cases and workflow)]
+    App --> R2[(Private R2: artifact files)]
+    Reader[Recipient] --> Share[Revocable artifact route]
+    Share --> D1
+    Share --> R2
+    App <-->|Provider adapters| Vendors[Mindcase / Monid / Gmail]
+    Runner[VPS: isolated Codex runner] -->|Claim and complete jobs over HTTPS| App
+```
+
+**Cloudflare Workers** serve the React dashboard and private API. **D1** is the source of truth for application records and uses SQLite semantics. **R2** stores versioned PDFs and other approved artifact files, not the case records. Use Cloudflare Access on the operator hostname and disable alternate public entry points. Expose only the artifact route on the share hostname. Disable direct public access to the R2 bucket.
+
+Keep the VPS only for jobs that require the Codex CLI or a project workspace. A Worker cannot launch the CLI. The runner claims a bounded job with a lease and submits a validated result. It has no D1, R2, Monid, or Gmail credentials. The Worker rejects expired leases and cannot apply a completion twice. Replacing Codex means replacing the runner, not the case schema or dashboard. A hosted model can use the same job contract without the VPS.
+
+Run `npm ci`, `npm run db:migrate`, and `npm run dev` to open the dashboard with local D1 and R2. Manual JSON import, queue review, and private PDF storage do not need provider credentials. Use **Fetch from Mindcase** to import funding from the current and previous two UTC calendar months. Heracles fetches Seed, Pre-Series A, and Series A rounds, joins companies by `companyId`, and adds only operating companies headquartered in India. Review each case for sector and role fit before qualifying it.
+
+## Domain interfaces
+
+Signatures below describe contracts, not interfaces to scaffold before they have a caller.
+
+| Boundary and owner | Input → output | Invariant |
+| --- | --- | --- |
+| Dashboard → case API | `listCases() → CaseSummary[]`; `importFunding(FundingBatch) → ImportReceipt` | Read D1. An import validates the whole batch before any write. |
+| Funding adapter → intake | `readRounds(window) → FundingRound[]`; `readCompanies(ids) → Company[]` | Map by Mindcase `roundId` and `companyId`. Keep round month distinct from import time. |
+| Research → model runner | `claimJob() → LeasedJob`; `completeJob(lease, result)` | Research returns facts with evidence IDs, hypotheses, and a fit decision. Missing evidence or invalid output cannot advance a case. |
+| Contacts → outreach | `findContact(company, role) → VerifiedWorkContact or NoMatch` | Look up only qualified companies. Record employer match, role, verification source, and date. Never guess an email. |
+| Artifacts → review | `createRevision(case, content) → ArtifactRevision`; `publishRevision(id) → ShareLink` | The operator approves new builds and publishing. A share link resolves only to the approved revision. A PDF attachment uses that same revision. |
+| Mailbox → outreach | `saveDraft(message) → MailboxDraftRef`; `readLinkedThread(ref) → ThreadSnapshot` | The app can save and read drafts and threads as needed. There is no app send operation. |
+
+D1 owns `Company`, `FundingRound`, and `Case`. A company has at most one case in this workflow. A later round can update evidence, but it cannot reset the case's decisions. Evidence, verified contacts, artifact revisions, and Gmail references belong to their case. Keep artifact approval and mailbox state separate: the draft can exist before the operator sends it, and the artifact can be revoked without changing mail history.
+
+## Provider contracts
+
+| Provider | Official source | Integration |
+| --- | --- | --- |
+| Mindcase | [Funding rounds](https://mindcase.co/api/india-funding/rounds), [Companies](https://mindcase.co/api/india-funding/companies) | Join by `companyId`. Follow the job result path if an inline result is truncated. The dataset refreshes monthly. |
+| Monid | [Free People API](https://monid.ai/lp/free-people-api), [Search and enrichment fields](https://github.com/monid-ai/skills/blob/main/skills/find-me-customers/SKILL.md), [Terms](https://monid.ai/legal/terms) | Look up a role after you qualify the case. Store a work address only if Monid marks it verified and the employer and email domains match the company website. No paid fallback. |
+| Gmail | [Drafts](https://developers.google.com/workspace/gmail/api/guides/drafts), [Threads](https://developers.google.com/workspace/gmail/api/guides/threads), [OAuth scopes](https://developers.google.com/workspace/gmail/api/auth/scopes), [User data policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy) | Create MIME drafts. Add thread ID, matching subject, and reply headers for follow-ups. Request mailbox read access separately. A missing draft is not proof of send; match a sent message or ask for reconciliation. |
+| Codex | [Non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode) | Submit structured jobs and validate response schemas. Give the runner only the evidence it needs. Never pass raw mailbox history by default. |
+| Cloudflare | [React on Workers](https://developers.cloudflare.com/workers/framework-guides/web-apps/react/), [Local D1](https://developers.cloudflare.com/d1/best-practices/local-development/), [R2 bindings](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/) | Serve the dashboard and API from one project. Apply tracked D1 migrations. Stream artifacts from private R2 after checking the share token. |
+
+## Connect providers locally
+
+Put the values in `.dev.vars` and restart Vite. Keep this file private. In production, use `npx wrangler secret put NAME` for keys, passwords, and tokens.
+
+| Feature | Worker settings |
+| --- | --- |
+| Funding fetch | `MINDCASE_API_KEY` |
+| Work contact lookup | `MONID_API_KEY` |
+| Gmail drafts | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_FROM_EMAIL`, `GMAIL_DRAFT_REFRESH_TOKEN` |
+| Gmail thread metadata and follow-ups | `GMAIL_READ_REFRESH_TOKEN`, in addition to the Gmail draft settings |
+| Codex runner endpoints | `RUNNER_TOKEN`. Use the same high-entropy token on the runner and Worker. |
+
+### Gmail consent
+
+1. Enable the Gmail API in Google Cloud. Create a Web OAuth client and configure the consent screen for your mailbox.
+2. Add `https://developers.google.com/oauthplayground` as an authorized redirect URI. In the [OAuth Playground](https://developers.google.com/oauthplayground), enable **Use your own OAuth credentials** and enter the client ID and secret.
+3. Authorize `https://www.googleapis.com/auth/gmail.compose` with offline access. Exchange the authorization code for tokens and store the refresh token as `GMAIL_DRAFT_REFRESH_TOKEN`.
+4. Repeat with only `https://www.googleapis.com/auth/gmail.metadata`. Store the refresh token as `GMAIL_READ_REFRESH_TOKEN`. Use the same mailbox for both.
+5. Set `GMAIL_FROM_EMAIL` to that mailbox. External Google apps in Testing may issue refresh tokens that expire after seven days. Check the OAuth publishing and verification requirements before production use.
+
+Google's compose scope grants send permission, but Heracles calls only the draft API. Check Gmail before retrying an uncertain draft write. Heracles creates follow-up drafts only when it can match the original sent message, no reply is present, and the recipient has not changed. Otherwise reconcile the thread in Gmail.
+
+### Codex runner
+
+Install the Codex CLI and a current Node.js release on the VPS. Run `node scripts/codex-runner.mjs` as a dedicated unprivileged OS user. Schedule it at your preferred interval. Each invocation claims at most one job, then exits.
+
+Set `HERACLES_ORIGIN`, `RUNNER_TOKEN`, and `CODEX_API_KEY` in the runner's private environment. `HERACLES_ORIGIN` must be the operator's HTTPS origin or an HTTP loopback origin for local use. To use an existing Codex login instead of an API key, authenticate as the runner user and point `CODEX_HOME` at its auth store. The runner gets only the submitted brief and evidence. It produces a reviewed text proposal, not a deployed project or published PDF.
+
+### Cloudflare deployment
+
+1. Create the D1 database `heracles` and replace the local `database_id` in `wrangler.jsonc`. Create the private R2 bucket `heracles-artifacts`. Do not enable `r2.dev` or attach a domain directly to the bucket.
+2. Bind the operator and public share hostnames as Worker Custom Domains. Protect the operator hostname with a Cloudflare Access application that allows only your account. Keep `workers.dev` and preview URLs disabled.
+3. Configure `OPERATOR_ORIGIN` and `SHARE_ORIGIN` as distinct HTTPS origins without trailing slashes. Set `ACCESS_TEAM_DOMAIN` to your `https://<team>.cloudflareaccess.com` URL and `ACCESS_AUD` to the operator application's audience tag.
+4. For the VPS, create a more specific Cloudflare Access Service Auth application on `/api/runner/*`. Restrict it to the runner's service token. Set `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` on the VPS alongside `RUNNER_TOKEN`.
+5. Apply remote D1 migrations with `npx wrangler d1 migrations apply heracles --remote`. Build with `npm run build` and deploy with `npx wrangler deploy`. Before using real data, verify that the share hostname serves only a valid `/share/<token>` and that the operator hostname rejects requests without Access.
+
+Upload a PDF to a qualified case and download it before approval. Use **Approve PDF** to make it eligible for attachment without making it public. Use **Create public link** only if you want anyone with the URL to download that revision. Copy the URL before leaving the case. Replacing or revoking a link invalidates the old URL but does not remove copies already downloaded or attached.

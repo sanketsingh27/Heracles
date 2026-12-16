@@ -1,0 +1,14 @@
+export interface IntegrationEnv extends Env {
+  MINDCASE_API_KEY?: string;
+  MONID_API_KEY?: string;
+  GMAIL_CLIENT_ID?: string;
+  GMAIL_CLIENT_SECRET?: string;
+  GMAIL_DRAFT_REFRESH_TOKEN?: string;
+  GMAIL_READ_REFRESH_TOKEN?: string;
+  GMAIL_FROM_EMAIL?: string;
+  RUNNER_TOKEN?: string;
+  OPERATOR_ORIGIN?: string;
+  SHARE_ORIGIN?: string;
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_AUD?: string;
+}
