@@ -1,4 +1,4 @@
-import { RiArrowRightSLine, RiDownloadCloud2Line, RiExternalLinkLine, RiCloudLine, RiFileList2Line, RiSearchLine, RiStackLine, RiUpload2Line } from '@remixicon/react';
+import { RiArrowRightSLine, RiBriefcaseLine, RiDownloadCloud2Line, RiExternalLinkLine, RiCloudLine, RiFileList2Line, RiFileCopyLine, RiMenuFoldLine, RiMenuUnfoldLine, RiSearchLine, RiStackLine, RiUpload2Line } from '@remixicon/react';
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { Button } from '@/components/base/buttons/button';
@@ -7,63 +7,120 @@ import { caseList, importReceipt, maxImportBytes, type CaseSummary } from '../sh
 import { fundingSyncReceipt } from '../shared/workspace';
 import { readJson } from './api';
 import { CaseTools } from './case-tools';
+import { JobsBoard } from './jobs-board';
 
 const dateFormat = new Intl.DateTimeFormat('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 const moneyFormat = new Intl.NumberFormat('en-US', { currency: 'USD', style: 'currency', maximumFractionDigits: 0 });
 const labels = { needs_research: 'Needs research', skipped: 'Skipped' } satisfies Record<CaseSummary['status'], string>;
+const fundingFilters = [
+  { key: 'stage', label: 'Stage', all: 'All stages' },
+  { key: 'sector', label: 'Sector', all: 'All sectors' },
+  { key: 'roundMonth', label: 'Funding month', all: 'All months' },
+] as const;
+const emptyFilters = { stage: '', sector: '', roundMonth: '' };
 
-type Queue = { state: 'loading' } | { state: 'ready'; cases: CaseSummary[] } | { state: 'error'; message: string };
+type Queue = { state: 'loading' } | { state: 'ready'; cases: CaseSummary[]; refreshedCompanyIds: Set<string> } | { state: 'error'; message: string };
 type ImportState = { state: 'idle' } | { state: 'busy'; source: 'mindcase' | 'file' } | { state: 'ok' | 'error'; message: string };
 
 function formatMonth(value: string) {
   return dateFormat.format(new Date(`${value}-01T00:00:00Z`));
 }
 
-function companyLink(website: string | null) {
-  if (!website) return null;
-  const url = URL.parse(website);
-  return url && (url.protocol === 'https:' || url.protocol === 'http:') ? url.href : null;
+function profileUrl(value: string | null, linkedin = false) {
+  const input = value?.trim();
+  if (!input || /^[\\/]/.test(input)) return null;
+  const bareHost = !/^[a-z][a-z\d+.-]*:/i.test(input);
+  const url = URL.parse(bareHost ? `https://${input}` : input);
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+  if (bareHost && !url.hostname.includes('.')) return null;
+  if (linkedin && url.hostname !== 'linkedin.com' && !url.hostname.endsWith('.linkedin.com')) return null;
+  return url.href;
 }
 
-function CaseDetails({ item }: { item: CaseSummary | undefined }) {
-  if (!item) return <p className="muted detail-empty">Select a company to see its latest funding round and source details.</p>;
-  const link = companyLink(item.website);
+function ProfileLink({ url, label }: { url: string; label: string }) {
+  return <a className="profile-link" href={url} target="_blank" rel="noopener noreferrer">
+    {label} <RiExternalLinkLine size={14} aria-hidden="true" />
+  </a>;
+}
+
+function CompanyId({ id }: { id: string }) {
+  const [message, setMessage] = useState('');
+
+  async function copyId() {
+    try {
+      await navigator.clipboard.writeText(id);
+      setMessage('Company ID copied.');
+    } catch {
+      setMessage('Could not copy the company ID automatically.');
+    }
+  }
+
+  return <div className="company-id">
+    <code>{id}</code><button type="button" aria-label="Copy company ID" title="Copy company ID" onClick={() => void copyId()}><RiFileCopyLine size={16} aria-hidden="true" /></button>
+    <span role="status">{message}</span>
+  </div>;
+}
+
+function CaseDetails({ item, refreshed }: { item: CaseSummary | undefined; refreshed: boolean }) {
+  if (!item) return <p className="muted detail-empty">Select a company to see its profile and latest funding round.</p>;
+  const website = profileUrl(item.website);
+  const linkedin = profileUrl(item.companyLinkedin, true);
   return (
     <>
       <h3>{item.name}</h3>
       <span className="case-state">{labels[item.status]}</span>
+      <CompanyId key={item.companyId} id={item.companyId} />
+      <p className={`company-description${item.description ? '' : ' muted'}`}>{item.description ?? 'No company description listed.'}</p>
       <dl className="case-facts">
         <div><dt>Sector</dt><dd>{item.sector ?? 'Not listed'}</dd></div>
+        <div><dt>Website</dt><dd>{website ? <ProfileLink url={website} label="Company website" /> : 'Not listed'}</dd></div>
+        <div><dt>LinkedIn</dt><dd>{linkedin ? <ProfileLink url={linkedin} label="Company LinkedIn" /> : 'Not listed'}</dd></div>
         <div><dt>Latest round</dt><dd>{item.stage}, {formatMonth(item.roundMonth)}</dd></div>
         <div><dt>Round amount</dt><dd>{item.amountUsd === null ? 'Undisclosed' : moneyFormat.format(item.amountUsd)}</dd></div>
-        <div><dt>Source</dt><dd>Mindcase funding data</dd></div>
+        <div><dt>Data source</dt><dd>{refreshed ? 'Refreshed from Mindcase and saved to the database' : 'Loaded from the database'}</dd></div>
       </dl>
-      {link && <a className="company-site" href={link} target="_blank" rel="noreferrer">Company website <RiExternalLinkLine size={16} aria-hidden="true" /></a>}
+      <section className="company-founders" aria-labelledby="founders-heading">
+        <h3 id="founders-heading">Founders</h3>
+        {item.founders.length ? <ul>{item.founders.map(founder => {
+          const profile = profileUrl(founder.linkedin, true);
+          return <li key={founder.name}>{profile ? <ProfileLink url={profile} label={`${founder.name} on LinkedIn`} /> : <>{founder.name} <span className="muted">· LinkedIn not listed</span></>}</li>;
+        })}</ul> : <p className="muted">No founders listed.</p>}
+      </section>
       {item.status !== 'skipped' && <CaseTools key={item.companyId} companyId={item.companyId} />}
     </>
   );
 }
 
 export function Dashboard() {
+  const [jobsActive, setJobsActive] = useState(() => typeof window !== 'undefined' && window.location.hash === '#jobs');
   const [queue, setQueue] = useState<Queue>({ state: 'loading' });
   const [importState, setImportState] = useState<ImportState>({ state: 'idle' });
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [filters, setFilters] = useState(emptyFilters);
   const [query, setQuery] = useState('');
   const [selection, setSelection] = useState<string | null>(null);
-  const [loadKey, setLoadKey] = useState(0);
+  const [queueRefresh, setQueueRefresh] = useState<{ refreshedCompanyIds: string[] }>({ refreshedCompanyIds: [] });
   const fileInput = useRef<HTMLInputElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const detailsPanel = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const updateSection = () => setJobsActive(window.location.hash === '#jobs');
+    window.addEventListener('hashchange', updateSection);
+    return () => window.removeEventListener('hashchange', updateSection);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     readJson('/api/cases', caseList, { signal: controller.signal })
-      .then(cases => setQueue({ state: 'ready', cases }))
+      .then(cases => setQueue({ state: 'ready', cases, refreshedCompanyIds: new Set(queueRefresh.refreshedCompanyIds) }))
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
           setQueue({ state: 'error', message: error instanceof Error ? error.message : 'The queue is unavailable.' });
         }
       });
     return () => controller.abort();
-  }, [loadKey]);
+  }, [queueRefresh]);
 
   async function syncFunding() {
     setImportState({ state: 'busy', source: 'mindcase' });
@@ -71,10 +128,11 @@ export function Dashboard() {
       const result = await readJson('/api/funding/sync', fundingSyncReceipt, { method: 'POST' });
       setQuery('');
       const cases = `${result.casesAdded} new ${result.casesAdded === 1 ? 'case' : 'cases'}`;
+      const refreshed = result.refreshedCompanyIds.length;
       setImportState({ state: 'ok', message: result.roundsRead === 0
         ? 'Mindcase found no funding rounds in the current window.'
-        : `${result.roundsRead} ${result.roundsRead === 1 ? 'round' : 'rounds'} checked. ${cases}.` });
-      setLoadKey(key => key + 1);
+        : `${result.roundsRead} ${result.roundsRead === 1 ? 'round' : 'rounds'} checked. ${refreshed} ${refreshed === 1 ? 'company' : 'companies'} refreshed, ${cases}.` });
+      setQueueRefresh({ refreshedCompanyIds: result.refreshedCompanyIds });
     } catch (error) {
       setImportState({ state: 'error', message: error instanceof Error ? error.message : 'The Mindcase fetch failed.' });
     }
@@ -95,26 +153,41 @@ export function Dashboard() {
       });
       setQuery('');
       setImportState({ state: 'ok', message: `${result.roundsRead} ${result.roundsRead === 1 ? 'round' : 'rounds'} imported. ${result.casesAdded} new ${result.casesAdded === 1 ? 'case' : 'cases'}.` });
-      setLoadKey(key => key + 1);
+      setQueueRefresh({ refreshedCompanyIds: [] });
     } catch (error) {
       setImportState({ state: 'error', message: error instanceof Error ? error.message : 'The import failed.' });
     }
   }
 
-  const filter = query.trim().toLowerCase();
+  const searchTerm = query.trim().toLowerCase();
   const cases = queue.state === 'ready' ? queue.cases : [];
-  const visible = filter ? cases.filter(item => [item.name, item.sector, item.stage].some(value => value?.toLowerCase().includes(filter))) : cases;
+  const refreshedCompanyIds = queue.state === 'ready' ? queue.refreshedCompanyIds : undefined;
+  const hasFilters = Object.values(filters).some(Boolean);
+  const visible = cases.filter(item =>
+    fundingFilters.every(({ key }) => !filters[key] || item[key] === filters[key]) &&
+    (!searchTerm || [item.name, item.sector, item.stage].some(value => value?.toLowerCase().includes(searchTerm)))
+  );
   const selected = visible.find(item => item.companyId === selection);
   const importing = importState.state === 'busy';
 
   return (
-    <div className="workbench">
+    <div className="workbench" data-sidebar-open={sidebarOpen ? '' : undefined}>
       <aside className="rail" aria-label="Workspace">
-        <a className="brand" href="/" aria-label="Heracles home"><span className="brand-icon"><RiStackLine size={21} aria-hidden="true" /></span>Heracles</a>
-        <nav aria-label="Main navigation"><a href="#queue" aria-current="page"><RiFileList2Line size={18} aria-hidden="true" /> Startup review</a></nav>
-        <div className="local-mode"><RiCloudLine size={19} aria-hidden="true" /><div>Private workspace<small>Funding data from Mindcase</small></div></div>
+        <div className="rail-header">
+          <a className="brand" href="/" aria-label="Heracles home"><span className="brand-icon"><RiStackLine size={21} aria-hidden="true" /></span>{sidebarOpen && 'Heracles'}</a>
+          <button className="rail-toggle" type="button" aria-expanded={sidebarOpen} aria-controls="workspace-navigation" aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'} title={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'} onClick={() => setSidebarOpen(open => !open)}>
+            {sidebarOpen ? <RiMenuFoldLine size={20} aria-hidden="true" /> : <RiMenuUnfoldLine size={20} aria-hidden="true" />}
+          </button>
+        </div>
+        <div className="rail-content" id="workspace-navigation" hidden={!sidebarOpen}>
+          <nav aria-label="Main navigation">
+            <a href="#queue" aria-current={!jobsActive ? 'page' : undefined}><RiFileList2Line size={18} aria-hidden="true" /> Startup review</a>
+            <a href="#jobs" aria-current={jobsActive ? 'page' : undefined}><RiBriefcaseLine size={18} aria-hidden="true" /> Jobs</a>
+          </nav>
+          <div className="local-mode"><RiCloudLine size={19} aria-hidden="true" /><div>Private workspace<small>{jobsActive ? 'Job data from Treg' : 'Funding data from Mindcase'}</small></div></div>
+        </div>
       </aside>
-      <main className="workspace" id="queue">
+      {jobsActive ? <JobsBoard /> : <main className="workspace" id="queue">
         <header className="workspace-title">
           <div><h1>Startup review</h1><p className="muted">Review recently funded companies before researching a role.</p></div>
           <Button className="import-button" leadingIcon={RiDownloadCloud2Line} disabled={importing || queue.state === 'loading'} onClick={() => void syncFunding()}>
@@ -138,13 +211,33 @@ export function Dashboard() {
         <div className="review-layout">
           <section className="queue-panel" aria-labelledby="funding-heading">
             <div className="queue-toolbar">
-              <div className="queue-title"><h2 id="funding-heading">Funding queue</h2>{queue.state === 'ready' && <span className="case-count">{cases.length} {cases.length === 1 ? 'case' : 'cases'}</span>}</div>
-              <label className="queue-search"><RiSearchLine size={17} aria-hidden="true" /><input type="search" aria-label="Filter funding cases" placeholder="Find a company…" value={query} onChange={event => setQuery(event.target.value)} disabled={!cases.length} /></label>
+              <div className="queue-title">
+                <h2 id="funding-heading">Funding queue</h2>
+                {queue.state === 'ready' && <span className="case-count">{visible.length === cases.length ? cases.length : `${visible.length} of ${cases.length}`} {cases.length === 1 ? 'case' : 'cases'}</span>}
+              </div>
+              <div className="queue-filters" role="group" aria-label="Funding queue filters">
+                {fundingFilters.map(({ key, label, all }) => {
+                  const values = [filters[key], ...cases.map(item => item[key])];
+                  const options = [...new Set(values.filter((value): value is string => value !== null && value !== ''))];
+                  if (key === 'roundMonth') options.sort().reverse();
+                  else options.sort((a, b) => a.localeCompare(b));
+                  return <label key={key}>{label}
+                    <select value={filters[key]} onChange={event => setFilters({ ...filters, [key]: event.target.value })} disabled={!cases.length}>
+                      <option value="">{all}</option>
+                      {options.map(value => <option key={value} value={value}>{key === 'roundMonth' ? formatMonth(value) : value}</option>)}
+                    </select>
+                  </label>;
+                })}
+              </div>
+              <div className="queue-search-row">
+                <label className="queue-search"><RiSearchLine size={17} aria-hidden="true" /><input ref={searchInput} type="search" aria-label="Search funding cases" placeholder="Find a company…" value={query} onChange={event => setQuery(event.target.value)} disabled={!cases.length} /></label>
+                {(hasFilters || searchTerm) && <Button variant="secondary" onClick={() => { setFilters(emptyFilters); setQuery(''); searchInput.current?.focus(); }}>Clear filters and search</Button>}
+              </div>
             </div>
             {queue.state === 'loading' && <p className="queue-message muted" role="status">Loading funding cases…</p>}
-            {queue.state === 'error' && <div className="queue-message" role="alert"><h3>Could not load the queue</h3><p>{queue.message}</p><Button variant="secondary" onClick={() => { setQueue({ state: 'loading' }); setLoadKey(key => key + 1); }}>Retry</Button></div>}
+            {queue.state === 'error' && <div className="queue-message" role="alert"><h3>Could not load the queue</h3><p>{queue.message}</p><Button variant="secondary" onClick={() => { setQueue({ state: 'loading' }); setQueueRefresh({ ...queueRefresh }); }}>Retry</Button></div>}
             {queue.state === 'ready' && !visible.length && (
-              <div className="queue-empty"><span className="empty-illustration"><RiFileList2Line size={28} aria-hidden="true" /></span><h3>{filter ? 'No matching companies' : 'Your queue is empty'}</h3><p className="muted">{filter ? 'Try a different company, stage, or sector.' : 'Fetch from Mindcase to add recently funded companies.'}</p></div>
+              <div className="queue-empty"><span className="empty-illustration"><RiFileList2Line size={28} aria-hidden="true" /></span><h3>{cases.length ? 'No matching companies' : 'Your queue is empty'}</h3><p className="muted">{cases.length ? 'Change the filters or search to see more companies.' : 'Fetch from Mindcase to add recently funded companies.'}</p></div>
             )}
             {visible.length > 0 && (
               <Table aria-label="Funding cases" size="sm" className="funding-table">
@@ -156,7 +249,7 @@ export function Dashboard() {
                         setSelection(item.companyId);
                         if (window.matchMedia('(max-width: 1050px)').matches) detailsPanel.current?.focus();
                       }}>
-                        <span>{item.name}<small>{item.sector ?? labels[item.status]}</small></span><RiArrowRightSLine size={17} aria-hidden="true" />
+                        <span><span className="company-name">{item.name}</span><small>{item.sector ?? labels[item.status]} <span className="funding-source" data-refreshed={refreshedCompanyIds?.has(item.companyId) ? '' : undefined}>{refreshedCompanyIds?.has(item.companyId) ? 'API refreshed' : 'Saved in DB'}</span></small></span><RiArrowRightSLine size={17} aria-hidden="true" />
                       </button>
                     </TableCell>
                     <TableCell>{item.stage}</TableCell><TableCell>{formatMonth(item.roundMonth)}</TableCell>
@@ -165,9 +258,9 @@ export function Dashboard() {
               </Table>
             )}
           </section>
-          <section className="detail-panel" id="case-details" ref={detailsPanel} tabIndex={-1} aria-labelledby="detail-heading"><h2 id="detail-heading">Company details</h2><CaseDetails item={selected} /></section>
+          <section className="detail-panel" id="case-details" ref={detailsPanel} tabIndex={-1} aria-labelledby="detail-heading"><h2 id="detail-heading">Company details</h2><CaseDetails item={selected} refreshed={selected !== undefined && refreshedCompanyIds?.has(selected.companyId) === true} /></section>
         </div>
-      </main>
+      </main>}
     </div>
   );
 }

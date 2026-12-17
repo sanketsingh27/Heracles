@@ -4,12 +4,19 @@ const id = z.string().trim().min(1).max(128);
 const shortText = z.string().trim().min(1).max(160);
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM for the funding month.');
 export const maxImportBytes = 256 * 1024;
+export const founderProfile = z.object({
+  name: shortText,
+  linkedin: z.string().trim().max(512).nullable(),
+});
 
 const company = z.object({
   companyId: id,
   company: shortText,
   website: z.string().trim().max(512).nullish(),
   sector: shortText.nullish(),
+  description: z.string().trim().max(8192).nullish(),
+  companyLinkedin: z.string().trim().max(512).nullish(),
+  founderProfiles: z.array(founderProfile).nullish(),
 });
 
 const round = z.object({
@@ -48,6 +55,9 @@ export const caseSummary = z.object({
   name: shortText,
   website: z.string().nullable(),
   sector: z.string().nullable(),
+  description: z.string().nullable(),
+  companyLinkedin: z.string().nullable(),
+  founders: z.array(founderProfile),
   roundMonth: month,
   stage: shortText,
   amountUsd: z.number().nullable(),

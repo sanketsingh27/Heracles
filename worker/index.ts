@@ -6,6 +6,7 @@ import type { IntegrationEnv } from './env';
 import { mailboxRoute } from './gmail';
 import { ApiError, json, readBody, requireSetting } from './http';
 import { jobRoute, runnerRoute } from './jobs';
+import { jobListingRoute, jobListingsSearchRoute } from './job-listings';
 import { syncFunding } from './mindcase';
 import { contactRoute } from './monid';
 
@@ -34,6 +35,9 @@ async function route(request: Request, env: IntegrationEnv) {
   }
 
   if (pathname === '/api/cases' && method === 'GET') return json(await listCases(env.DB));
+  if (pathname === '/api/job-listings/search' && method === 'POST') return jobListingsSearchRoute(request, env);
+  const listingMatch = /^\/api\/job-listings\/([^/]+)$/.exec(pathname);
+  if (listingMatch && method === 'GET') return jobListingRoute(listingMatch[1], env.DB);
   if (pathname === '/api/funding/sync' && method === 'POST') {
     return json(await syncFunding(env.DB, requireSetting(env.MINDCASE_API_KEY, 'MINDCASE_API_KEY')));
   }

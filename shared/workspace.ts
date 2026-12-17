@@ -1,6 +1,10 @@
 import { z } from 'zod';
 
-export const fundingSyncReceipt = z.object({ casesAdded: z.number().int().nonnegative(), roundsRead: z.number().int().nonnegative() });
+export const fundingSyncReceipt = z.object({
+  casesAdded: z.number().int().nonnegative(),
+  roundsRead: z.number().int().nonnegative(),
+  refreshedCompanyIds: z.array(z.string().min(1).max(128)),
+});
 export const qualification = z.object({ qualified: z.boolean() });
 export const artifactRevision = z.object({
   id: z.string().regex(/^[a-f0-9]{64}$/),

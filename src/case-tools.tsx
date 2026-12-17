@@ -3,7 +3,6 @@ import type { FormEvent, ReactNode } from 'react';
 import type { z } from 'zod';
 import { Button } from '@/components/base/buttons/button';
 import { contact } from '../shared/contacts';
-import { jobList } from '../shared/jobs';
 import { mailboxDraft, mailboxThread } from '../shared/mailbox';
 import { artifactLink, artifactList, artifactRevision, ok, qualification } from '../shared/workspace';
 import { postJson, readJson } from './api';
@@ -34,48 +33,6 @@ function Tool({ title, children }: { title: string; children: ReactNode }) {
     <summary>{title}</summary>
     {opened && <div className="case-tool-body">{children}</div>}
   </details>;
-}
-
-function Research({ base, qualified }: { base: string; qualified: boolean }) {
-  const task = useTask();
-  const [jobs, setJobs] = useState<z.output<typeof jobList>>([]);
-  const path = `${base}/jobs`;
-  async function refresh() {
-    setJobs(await readJson(path, jobList));
-  }
-  useEffect(() => { void task.run(refresh); }, [path]);
-
-  function enqueue(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    void task.run(async () => {
-      await postJson(path, jobList.element, {
-        kind: fields.get('kind'), brief: fields.get('brief'),
-        evidence: [{ url: fields.get('url'), excerpt: fields.get('excerpt') }],
-      });
-      await refresh();
-      return 'Job queued. Refresh after the Codex runner picks it up.';
-    });
-  }
-
-  return <>
-    <p className="muted">Codex uses the evidence you provide. Review its output before acting on it.</p>
-    <form className="tool-form" onSubmit={enqueue}>
-      <label>Job<select name="kind"><option value="research">Research role fit</option>{qualified && <option value="artifact">Propose an artifact</option>}</select></label>
-      <label>Brief<textarea name="brief" required rows={3} /></label>
-      <label>Public source URL<input name="url" type="url" required /></label>
-      <label>Evidence excerpt<textarea name="excerpt" required rows={2} /></label>
-      <div className="tool-actions"><Button type="submit" disabled={task.busy}>Queue job</Button><Button variant="secondary" disabled={task.busy} onClick={() => void task.run(refresh)}>Refresh jobs</Button></div>
-    </form>
-    {jobs.map(job => <details className="job-result" key={job.id}>
-      <summary>{job.kind === 'research' ? 'Role research' : 'Artifact proposal'}: {job.status}</summary>
-      <p className="tool-copy">{job.brief}</p>
-      {job.result && <div className="tool-copy"><strong>{job.result.title}</strong><p>{job.result.summary}</p><ul>{job.result.claims.map((claim, i) => <li key={i}>{claim.text} {claim.evidenceIndexes.map(index => <span key={index}>[{index + 1}] </span>)}</li>)}</ul></div>}
-      {job.error && <p className="tool-error">{job.error}</p>}
-      <ol>{job.evidence.map((item, index) => <li key={index}><p>{item.url}</p><p>{item.excerpt}</p></li>)}</ol>
-    </details>)}
-    <Feedback state={task.state} />
-  </>;
 }
 
 function Contacts({ base, onChange }: { base: string; onChange: () => void }) {
@@ -139,7 +96,7 @@ function Artifacts({ base, onApprove }: { base: string; onApprove: () => void })
       <Button type="submit" disabled={task.busy}>Upload private PDF</Button>
     </form>
     {files.map(file => <div className="artifact-row" key={file.id}>
-      <a href={`${path}/${file.id}`}>{file.filename}</a>
+      <a href={`${path}/${file.id}`} target="_blank" rel="noopener noreferrer">{file.filename}</a>
       <p className="muted">{file.shared ? 'Public link active' : file.approved ? 'Approved · no public link' : 'Private · not approved'}</p>
       <div className="tool-actions">
         {!file.approved ? <Button variant="secondary" disabled={task.busy} onClick={() => void task.run(async () => {
@@ -230,7 +187,6 @@ export function CaseTools({ companyId }: { companyId: string }) {
     setQualified((await readJson(`${base}/qualification`, qualification)).qualified);
   }); }, [base]);
   return <div className="case-tools">
-    <Tool title="Research with Codex"><Research base={base} qualified={qualified === true} /></Tool>
     {qualified === false && <div className="case-tool-body">
       <p className="muted">Confirm the company fits before looking up a contact or preparing outreach.</p>
       <Button variant="secondary" disabled={task.busy} onClick={() => void task.run(async () => {

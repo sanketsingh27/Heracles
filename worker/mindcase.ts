@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { fundingBatch, type FundingBatch } from '../shared/cases';
+import { founderProfile, fundingBatch, type FundingBatch } from '../shared/cases';
 import { importFunding } from './cases';
 import { ApiError, providerJson } from './http';
 
@@ -20,13 +20,16 @@ const round = z.object({
   stage: z.string().trim().min(1).max(160),
   amountUsd: z.number().nonnegative().max(Number.MAX_SAFE_INTEGER).nullish(),
 });
-const company = z.object({
-  companyId: z.string().trim().min(1).max(128),
-  company: z.string().trim().min(1).max(160),
+const storedCompany = fundingBatch.shape.companies.element;
+const company = storedCompany.extend({
   status: z.string(),
   hqCountry: z.string(),
-  website: z.string().trim().max(512).nullish(),
-  sector: z.string().trim().min(1).max(160).nullish(),
+  founders: z.array(founderProfile.shape.name).nullish(),
+});
+const founder = z.object({
+  companyId: storedCompany.shape.companyId,
+  founder: founderProfile.shape.name,
+  linkedinUrl: founderProfile.shape.linkedin.optional(),
 });
 
 function invalid(): never {
@@ -73,6 +76,28 @@ async function run(key: string, endpoint: string, params: object, deadline: numb
   }
 }
 
+async function fetchFounderProfiles(key: string, companies: Map<string, z.infer<typeof company>>, deadline: number) {
+  try {
+    const rows = z.array(founder).parse(await run(key, 'founders', { companyIds: [...companies.keys()] }, deadline));
+    const byCompany = new Map<string, Map<string, z.infer<typeof founderProfile>>>();
+    for (const [id, item] of companies) {
+      byCompany.set(id, new Map(item.founders?.map(name => [name.toLowerCase(), { name, linkedin: null }])));
+    }
+    for (const row of rows) {
+      const profiles = byCompany.get(row.companyId);
+      if (!profiles) return invalid();
+      const nameKey = row.founder.toLowerCase();
+      if (row.linkedinUrl || !profiles.has(nameKey)) {
+        profiles.set(nameKey, { name: row.founder, linkedin: row.linkedinUrl || null });
+      }
+    }
+    return byCompany;
+  } catch (error) {
+    console.warn('Mindcase founder profiles could not be refreshed:', error instanceof Error ? error.name : typeof error);
+    return null;
+  }
+}
+
 export async function syncFunding(db: D1Database, key: string) {
   const now = new Date();
   const toDate = now.toISOString().slice(0, 7);
@@ -86,7 +111,7 @@ export async function syncFunding(db: D1Database, key: string) {
     if (roundIds.has(item.roundId) || item.date < fromDate || item.date > toDate || !stages.some(stage => stage.toLowerCase() === item.stage.toLowerCase())) return invalid();
     roundIds.add(item.roundId);
   }
-  if (!rounds.length) return { roundsRead: 0, casesAdded: 0 };
+  if (!rounds.length) return { roundsRead: 0, casesAdded: 0, refreshedCompanyIds: [] };
   const companyIds = [...new Set(rounds.map(item => item.companyId))];
   const parsedCompanies = z.array(company).safeParse(await run(key, 'companies', { companyIds, status: 'live', hqCountry: 'India' }, deadline));
   if (!parsedCompanies.success) return invalid();
@@ -97,15 +122,22 @@ export async function syncFunding(db: D1Database, key: string) {
     companies.set(item.companyId, item);
   }
   const matchedRounds = rounds.filter(item => companies.has(item.companyId));
+  const profiles = companies.size ? await fetchFounderProfiles(key, companies, deadline) : null;
   const batches: FundingBatch[] = [];
   for (let offset = 0; offset < matchedRounds.length; offset += 250) {
     const chunk = matchedRounds.slice(offset, offset + 250);
     const ids = new Set(chunk.map(item => item.companyId));
-    const batch = fundingBatch.safeParse({ companies: [...ids].map(id => companies.get(id)), rounds: chunk });
+    const batch = fundingBatch.safeParse({
+      companies: [...ids].map(id => {
+        const saved = profiles?.get(id);
+        return { ...companies.get(id), founderProfiles: saved?.size ? [...saved.values()] : undefined };
+      }),
+      rounds: chunk,
+    });
     if (!batch.success) return invalid();
     batches.push(batch.data);
   }
   let casesAdded = 0;
   for (const batch of batches) casesAdded += (await importFunding(db, batch)).casesAdded;
-  return { roundsRead: rounds.length, casesAdded };
+  return { roundsRead: rounds.length, casesAdded, refreshedCompanyIds: [...companies.keys()] };
 }
