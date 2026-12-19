@@ -1,5 +1,9 @@
 import { useId, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
+import { Chip } from '@/components/base/badges/chip';
+import { CloseButton } from '@/components/base/buttons/close-button';
+import { InputBase } from '@/components/base/input/input';
+import { Label } from '@/components/base/input/label';
 
 const roleSuggestions = [
   { label: 'Backend Engineer', titles: ['Backend Engineer', 'Back-end Engineer', 'Backend Developer', 'Back-end Developer'] },
@@ -78,18 +82,9 @@ export function JobTitlesField({ value, draft, onChange }: {
   }
 
   return <div className="job-titles-field">
-    <label htmlFor={id}>Job titles</label>
-    {selected.length > 0 && <ul className="job-title-chips" aria-label="Selected job titles">
-      {selected.map(title => <li key={title}>
-        <span>{title}</span>
-        <button type="button" aria-label={`Remove ${title}`} onClick={() => {
-          onChange(selected.filter(item => item !== title).join(', '), draft);
-          input.current?.focus();
-        }}><span aria-hidden="true">×</span></button>
-      </li>)}
-    </ul>}
+    <Label htmlFor={id}>Job titles</Label>
     <div className="job-title-picker">
-      <input
+      <InputBase
         id={id} ref={input} type="search" role="combobox" autoComplete="off" placeholder="Add a role"
         aria-autocomplete="list" aria-expanded={expanded} aria-controls={`${id}-options`}
         aria-activedescendant={expanded && suggestions[highlighted] ? `${id}-option-${highlighted}` : undefined}
@@ -110,5 +105,16 @@ export function JobTitlesField({ value, draft, onChange }: {
         >{role.custom ? `Add “${role.label}”` : role.label}</li>)}
       </ul>
     </div>
+    {selected.length > 0 && <ul className="job-title-chips" aria-label="Selected job titles">
+      {selected.map(title => <li key={title}>
+        <Chip variant="caption" color="blue" className="max-w-full gap-1 py-0.5 pe-0.5 whitespace-normal">
+          <span>{title}</span>
+          <CloseButton size="sm" aria-label={`Remove ${title}`} onClick={() => {
+            onChange(selected.filter(item => item !== title).join(', '), draft);
+            input.current?.focus();
+          }} />
+        </Chip>
+      </li>)}
+    </ul>}
   </div>;
 }

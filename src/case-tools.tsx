@@ -1,7 +1,12 @@
+import { RiAttachment2, RiContactsBook3Line, RiMailLine } from '@remixicon/react';
 import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { z } from 'zod';
+import { Accordion, AccordionItem } from '@/components/base/accordion/accordion';
+import { Chip } from '@/components/base/badges/chip';
 import { Button } from '@/components/base/buttons/button';
+import { Input } from '@/components/base/input/input';
+import { Textarea } from '@/components/base/textarea/textarea';
 import { contact } from '../shared/contacts';
 import { mailboxDraft, mailboxThread } from '../shared/mailbox';
 import { artifactLink, artifactList, artifactRevision, ok, qualification } from '../shared/workspace';
@@ -27,12 +32,11 @@ function Feedback({ state }: { state: TaskState }) {
   return <><p className="tool-error" role="alert">{state.kind === 'error' ? state.message : ''}</p><p className="muted" role="status">{state.kind === 'busy' ? 'Working…' : state.kind === 'ok' ? state.message : ''}</p></>;
 }
 
-function Tool({ title, children }: { title: string; children: ReactNode }) {
+function Tool({ id, title, icon, children }: { id: string; title: string; icon: typeof RiMailLine; children: ReactNode }) {
   const [opened, setOpened] = useState(false);
-  return <details className="case-tool" onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
-    <summary>{title}</summary>
+  return <AccordionItem id={id} title={title} icon={icon} onExpandedChange={expanded => { if (expanded) setOpened(true); }}>
     {opened && <div className="case-tool-body">{children}</div>}
-  </details>;
+  </AccordionItem>;
 }
 
 function Contacts({ base, onChange }: { base: string; onChange: () => void }) {
@@ -56,7 +60,7 @@ function Contacts({ base, onChange }: { base: string; onChange: () => void }) {
   return <>
     {person && <div><strong>{person.name}</strong><p>{person.role}</p><p>{person.email}</p><a href={person.profileUrl} target="_blank" rel="noreferrer">LinkedIn profile</a><p className="muted">Verified {person.verifiedAt.slice(0, 10)}</p></div>}
     <form className="tool-form" onSubmit={lookup}>
-      <label>Contact role<input name="role" maxLength={100} placeholder="Engineering lead" required /></label>
+      <Input label="Contact role" name="role" maxLength={100} placeholder="Engineering lead" isRequired />
       <Button type="submit" disabled={task.busy}>Find work contact</Button>
     </form>
     <Feedback state={task.state} />
@@ -92,12 +96,12 @@ function Artifacts({ base, onApprove }: { base: string; onApprove: () => void })
   return <>
     <p className="muted">Download and review a PDF before making it public. Links can be revoked.</p>
     <form className="tool-form" onSubmit={upload}>
-      <label>PDF revision<input name="pdf" type="file" accept="application/pdf,.pdf" required /></label>
+      <label className="text-body-2-medium">PDF revision<input className="native-field" name="pdf" type="file" accept="application/pdf,.pdf" required /></label>
       <Button type="submit" disabled={task.busy}>Upload private PDF</Button>
     </form>
     {files.map(file => <div className="artifact-row" key={file.id}>
       <a href={`${path}/${file.id}`} target="_blank" rel="noopener noreferrer">{file.filename}</a>
-      <p className="muted">{file.shared ? 'Public link active' : file.approved ? 'Approved · no public link' : 'Private · not approved'}</p>
+      <Chip className="justify-self-start" variant="caption" color={file.shared ? 'blue' : file.approved ? 'lime' : 'neutral'}>{file.shared ? 'Public link active' : file.approved ? 'Approved · no public link' : 'Private · not approved'}</Chip>
       <div className="tool-actions">
         {!file.approved ? <Button variant="secondary" disabled={task.busy} onClick={() => void task.run(async () => {
           await readJson(`${path}/${file.id}/approve`, artifactRevision, { method: 'POST' });
@@ -116,7 +120,7 @@ function Artifacts({ base, onApprove }: { base: string; onApprove: () => void })
           return 'Share link revoked.';
         })}>Revoke link</Button>}
       </div>
-      {link?.id === file.id && <label className="tool-form">Share link<input readOnly value={link.url} onFocus={event => event.currentTarget.select()} /></label>}
+      {link?.id === file.id && <Input label="Share link" isReadOnly value={link.url} onFocus={event => event.currentTarget.select()} />}
     </div>)}
     <Feedback state={task.state} />
   </>;
@@ -154,9 +158,9 @@ function Mailbox({ base, revision }: { base: string; revision: number }) {
   return <>
     <p className="muted">{recipient ? `To: ${recipient}` : 'Find a verified work contact to save a draft.'} Heracles does not send email.</p>
     <form className="tool-form" onSubmit={save}>
-      <label>Subject<input name="subject" maxLength={200} required /></label>
-      <label>Message<textarea name="body" rows={5} required /></label>
-      {files.length > 0 && <label>Approved PDF<select name="artifactId"><option value="">No attachment</option>{files.map(file => <option key={file.id} value={file.id}>{file.filename}</option>)}</select></label>}
+      <Input label="Subject" name="subject" maxLength={200} isRequired />
+      <Textarea label="Message" name="body" rows={5} resize="vertical" isRequired />
+      {files.length > 0 && <label className="text-body-2-medium">Approved PDF<select className="native-field" name="artifactId"><option value="">No attachment</option>{files.map(file => <option key={file.id} value={file.id}>{file.filename}</option>)}</select></label>}
       <Button type="submit" disabled={task.busy || !recipient}>{draft ? 'Update Gmail draft' : 'Save Gmail draft'}</Button>
     </form>
     {draft && <div className="tool-actions"><a href="https://mail.google.com/mail/u/0/#drafts" target="_blank" rel="noreferrer">Open Gmail drafts</a><Button variant="secondary" disabled={task.busy} onClick={() => void task.run(async () => {
@@ -172,7 +176,7 @@ function Mailbox({ base, revision }: { base: string; revision: number }) {
         setDraft((await postJson(`${base}/follow-up`, mailboxDraft, { body: fields.get('body'), recipient })).draft);
         return 'Follow-up draft saved. Review and send it in Gmail.';
       });
-    }}><label>Follow-up message<textarea name="body" rows={4} required /></label><Button type="submit" disabled={task.busy || !recipient}>Save follow-up draft</Button></form>}
+    }}><Textarea label="Follow-up message" name="body" rows={4} resize="vertical" isRequired /><Button type="submit" disabled={task.busy || !recipient}>Save follow-up draft</Button></form>}
     <Feedback state={task.state} />
   </>;
 }
@@ -195,10 +199,10 @@ export function CaseTools({ companyId }: { companyId: string }) {
       })}>Qualify for outreach</Button>
     </div>}
     <Feedback state={task.state} />
-    {qualified && <>
-      <Tool title="Work contact · Monid"><Contacts base={base} onChange={refreshMailboxInputs} /></Tool>
-      <Tool title="PDF revisions and sharing"><Artifacts base={base} onApprove={refreshMailboxInputs} /></Tool>
-      <Tool title="Gmail drafts and thread"><Mailbox base={base} revision={revision} /></Tool>
-    </>}
+    {qualified && <Accordion variant="separated" allowsMultipleExpanded>
+      <Tool id="contact" title="Work contact · Monid" icon={RiContactsBook3Line}><Contacts base={base} onChange={refreshMailboxInputs} /></Tool>
+      <Tool id="pdf" title="PDF revisions and sharing" icon={RiAttachment2}><Artifacts base={base} onApprove={refreshMailboxInputs} /></Tool>
+      <Tool id="mailbox" title="Gmail drafts and thread" icon={RiMailLine}><Mailbox base={base} revision={revision} /></Tool>
+    </Accordion>}
   </div>;
 }

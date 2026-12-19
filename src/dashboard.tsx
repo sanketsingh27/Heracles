@@ -1,7 +1,13 @@
-import { RiArrowRightSLine, RiBriefcaseLine, RiDownloadCloud2Line, RiExternalLinkLine, RiCloudLine, RiFileList2Line, RiFileCopyLine, RiMenuFoldLine, RiMenuUnfoldLine, RiSearchLine, RiStackLine, RiUpload2Line } from '@remixicon/react';
+import { RiArrowRightSLine, RiBriefcaseLine, RiBuilding2Line, RiCloudLine, RiDownloadCloud2Line, RiExternalLinkLine, RiFileList2Line, RiFileCopyLine, RiMenuFoldLine, RiMenuUnfoldLine, RiUpload2Line } from '@remixicon/react';
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
+import { Accordion, AccordionItem } from '@/components/base/accordion/accordion';
+import { Chip } from '@/components/base/badges/chip';
+import { Counter } from '@/components/base/badges/counter';
 import { Button } from '@/components/base/buttons/button';
+import { SearchField } from '@/components/base/search-field/search-field';
+import { Select, SelectItem } from '@/components/base/select/select';
+import { SpinnerGlyph } from '@/components/base/spinner/spinner';
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from '@/components/base/table/table';
 import { caseList, importReceipt, maxImportBytes, type CaseSummary } from '../shared/cases';
 import { fundingSyncReceipt } from '../shared/workspace';
@@ -56,22 +62,30 @@ function CompanyId({ id }: { id: string }) {
   }
 
   return <div className="company-id">
-    <code>{id}</code><button type="button" aria-label="Copy company ID" title="Copy company ID" onClick={() => void copyId()}><RiFileCopyLine size={16} aria-hidden="true" /></button>
-    <span role="status">{message}</span>
+    <code>{id}</code>
+    <Button variant="ghost" size="xs" iconOnly leadingIcon={RiFileCopyLine} aria-label="Copy company ID" title="Copy company ID" onClick={() => void copyId()} />
+    <span className="text-caption-1-regular" role="status">{message}</span>
   </div>;
 }
 
 function CaseDetails({ item, refreshed }: { item: CaseSummary | undefined; refreshed: boolean }) {
-  if (!item) return <p className="muted detail-empty">Select a company to see its profile and latest funding round.</p>;
+  if (!item) return (
+    <div className="detail-empty">
+      <span className="empty-illustration"><RiBuilding2Line size={24} aria-hidden="true" /></span>
+      <p className="text-body-regular muted">Select a company to see its profile and latest funding round.</p>
+    </div>
+  );
   const website = profileUrl(item.website);
   const linkedin = profileUrl(item.companyLinkedin, true);
   return (
     <>
-      <h3>{item.name}</h3>
-      <span className="case-state">{labels[item.status]}</span>
+      <div className="company-heading">
+        <h3 className="text-title-2-semibold">{item.name}</h3>
+        <Chip variant="caption" color={item.status === 'skipped' ? 'neutral' : 'blue'}>{labels[item.status]}</Chip>
+      </div>
       <CompanyId key={item.companyId} id={item.companyId} />
-      <p className={`company-description${item.description ? '' : ' muted'}`}>{item.description ?? 'No company description listed.'}</p>
-      <dl className="case-facts">
+      <p className={`company-description text-body-regular${item.description ? '' : ' muted'}`}>{item.description ?? 'No company description listed.'}</p>
+      <dl className="case-facts text-body-2-regular">
         <div><dt>Sector</dt><dd>{item.sector ?? 'Not listed'}</dd></div>
         <div><dt>Website</dt><dd>{website ? <ProfileLink url={website} label="Company website" /> : 'Not listed'}</dd></div>
         <div><dt>LinkedIn</dt><dd>{linkedin ? <ProfileLink url={linkedin} label="Company LinkedIn" /> : 'Not listed'}</dd></div>
@@ -79,8 +93,8 @@ function CaseDetails({ item, refreshed }: { item: CaseSummary | undefined; refre
         <div><dt>Round amount</dt><dd>{item.amountUsd === null ? 'Undisclosed' : moneyFormat.format(item.amountUsd)}</dd></div>
         <div><dt>Data source</dt><dd>{refreshed ? 'Refreshed from Mindcase and saved to the database' : 'Loaded from the database'}</dd></div>
       </dl>
-      <section className="company-founders" aria-labelledby="founders-heading">
-        <h3 id="founders-heading">Founders</h3>
+      <section className="company-founders text-body-2-regular" aria-labelledby="founders-heading">
+        <h3 id="founders-heading" className="text-headline-medium">Founders</h3>
         {item.founders.length ? <ul>{item.founders.map(founder => {
           const profile = profileUrl(founder.linkedin, true);
           return <li key={founder.name}>{profile ? <ProfileLink url={profile} label={`${founder.name} on LinkedIn`} /> : <>{founder.name} <span className="muted">· LinkedIn not listed</span></>}</li>;
@@ -101,7 +115,7 @@ export function Dashboard() {
   const [selection, setSelection] = useState<string | null>(null);
   const [queueRefresh, setQueueRefresh] = useState<{ refreshedCompanyIds: string[] }>({ refreshedCompanyIds: [] });
   const fileInput = useRef<HTMLInputElement>(null);
-  const searchInput = useRef<HTMLInputElement>(null);
+  const searchField = useRef<HTMLDivElement>(null);
   const detailsPanel = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -174,46 +188,53 @@ export function Dashboard() {
     <div className="workbench" data-sidebar-open={sidebarOpen ? '' : undefined}>
       <aside className="rail" aria-label="Workspace">
         <div className="rail-header">
-          <a className="brand" href="/" aria-label="Heracles home"><span className="brand-icon"><RiStackLine size={21} aria-hidden="true" /></span>{sidebarOpen && 'Heracles'}</a>
-          <button className="rail-toggle" type="button" aria-expanded={sidebarOpen} aria-controls="workspace-navigation" aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'} title={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'} onClick={() => setSidebarOpen(open => !open)}>
-            {sidebarOpen ? <RiMenuFoldLine size={20} aria-hidden="true" /> : <RiMenuUnfoldLine size={20} aria-hidden="true" />}
-          </button>
+          <a className="brand text-headline-semibold" href="/" aria-label="Heracles home"><img className="brand-icon" src="/heracles-icon.png" alt="" width={32} height={32} />{sidebarOpen && 'Heracles'}</a>
+          <Button className="rail-toggle" variant="ghost" size="small" iconOnly leadingIcon={sidebarOpen ? RiMenuFoldLine : RiMenuUnfoldLine} aria-expanded={sidebarOpen} aria-controls="workspace-navigation" aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'} title={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'} onClick={() => setSidebarOpen(open => !open)} />
         </div>
         <div className="rail-content" id="workspace-navigation" hidden={!sidebarOpen}>
           <nav aria-label="Main navigation">
-            <a href="#queue" aria-current={!jobsActive ? 'page' : undefined}><RiFileList2Line size={18} aria-hidden="true" /> Startup review</a>
-            <a href="#jobs" aria-current={jobsActive ? 'page' : undefined}><RiBriefcaseLine size={18} aria-hidden="true" /> Jobs</a>
+            <a className="text-body-medium" href="#queue" aria-current={!jobsActive ? 'page' : undefined}><RiFileList2Line size={18} aria-hidden="true" /> Startup review</a>
+            <a className="text-body-medium" href="#jobs" aria-current={jobsActive ? 'page' : undefined}><RiBriefcaseLine size={18} aria-hidden="true" /> Jobs</a>
           </nav>
-          <div className="local-mode"><RiCloudLine size={19} aria-hidden="true" /><div>Private workspace<small>{jobsActive ? 'Job data from Treg' : 'Funding data from Mindcase'}</small></div></div>
+          <div className="local-mode"><span className="local-mode-icon"><RiCloudLine size={17} aria-hidden="true" /></span><div className="text-body-2-medium">Private workspace<small className="text-caption-1-regular muted">{jobsActive ? 'Job data from Treg' : 'Funding data from Mindcase'}</small></div></div>
         </div>
       </aside>
       {jobsActive ? <JobsBoard /> : <main className="workspace" id="queue">
         <header className="workspace-title">
-          <div><h1>Startup review</h1><p className="muted">Review recently funded companies before researching a role.</p></div>
+          <div><h1 className="text-title-1-semibold">Startup review</h1><p className="text-body-regular muted">Review recently funded companies before researching a role.</p></div>
           <Button className="import-button" leadingIcon={RiDownloadCloud2Line} disabled={importing || queue.state === 'loading'} onClick={() => void syncFunding()}>
             {importState.state === 'busy' && importState.source === 'mindcase' ? 'Fetching funding…' : 'Fetch from Mindcase'}
           </Button>
         </header>
-        <details className="import-help">
-          <summary>Import a funding file instead</summary>
-          <p>Upload a JSON object with <code>companies</code> and <code>rounds</code> arrays from the Mindcase exports. Include the company for each round.</p>
-          <dl><div><dt>Companies</dt><dd><code>companyId</code>, <code>company</code>; optional <code>sector</code> and <code>website</code>.</dd></div><div><dt>Rounds</dt><dd><code>roundId</code>, <code>companyId</code>, <code>date</code> (YYYY-MM), <code>stage</code>; optional <code>amountUsd</code>.</dd></div></dl>
-          <p>Up to 250 rows per array and 256 KB per file.</p>
-          <Button variant="secondary" leadingIcon={RiUpload2Line} disabled={importing || queue.state === 'loading'} onClick={() => fileInput.current?.click()}>
-            {importState.state === 'busy' && importState.source === 'file' ? 'Importing…' : 'Choose JSON file'}
-          </Button>
-          <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={importFile} />
-        </details>
-        <p className={importState.state === 'ok' ? 'import-feedback ok' : undefined} role="status">
-          {importState.state === 'busy' && importState.source === 'mindcase' ? 'Checking recent funding rounds. This can take up to two minutes.' : importState.state === 'ok' ? importState.message : ''}
+        <Accordion className="import-help" variant="separated">
+          <AccordionItem title="Import a funding file instead" icon={RiUpload2Line} headingLevel={2}>
+            <div className="import-help-body">
+              <p>Upload a JSON object with <code>companies</code> and <code>rounds</code> arrays from the Mindcase exports. Include the company for each round.</p>
+              <dl><div><dt>Companies</dt><dd><code>companyId</code>, <code>company</code>; optional <code>sector</code> and <code>website</code>.</dd></div><div><dt>Rounds</dt><dd><code>roundId</code>, <code>companyId</code>, <code>date</code> (YYYY-MM), <code>stage</code>; optional <code>amountUsd</code>.</dd></div></dl>
+              <p>Up to 250 rows per array and 256 KB per file.</p>
+              <Button variant="secondary" leadingIcon={RiUpload2Line} disabled={importing || queue.state === 'loading'} onClick={() => fileInput.current?.click()}>
+                {importState.state === 'busy' && importState.source === 'file' ? 'Importing…' : 'Choose JSON file'}
+              </Button>
+              <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={importFile} />
+            </div>
+          </AccordionItem>
+        </Accordion>
+        <p className={importing && importState.source === 'mindcase' ? 'import-feedback busy text-body-regular muted' : importState.state === 'ok' ? 'import-feedback ok text-body-regular' : undefined} role="status">
+          {importing && importState.source === 'mindcase' ? <><SpinnerGlyph size="sm" /> Checking recent funding rounds. This can take up to two minutes.</> : importState.state === 'ok' ? importState.message : ''}
         </p>
-        <p className={importState.state === 'error' ? 'import-feedback error' : undefined} role="alert">{importState.state === 'error' ? importState.message : ''}</p>
+        <p className={importState.state === 'error' ? 'import-feedback error text-body-regular' : undefined} role="alert">{importState.state === 'error' ? importState.message : ''}</p>
         <div className="review-layout">
           <section className="queue-panel" aria-labelledby="funding-heading">
             <div className="queue-toolbar">
               <div className="queue-title">
-                <h2 id="funding-heading">Funding queue</h2>
-                {queue.state === 'ready' && <span className="case-count">{visible.length === cases.length ? cases.length : `${visible.length} of ${cases.length}`} {cases.length === 1 ? 'case' : 'cases'}</span>}
+                <h2 id="funding-heading" className="text-title-3-semibold">Funding queue</h2>
+                {queue.state === 'ready' && <Counter className="case-count">{visible.length === cases.length ? cases.length : `${visible.length} of ${cases.length}`} {cases.length === 1 ? 'case' : 'cases'}</Counter>}
+              </div>
+              <div className="queue-search-row">
+                <div className="queue-search" ref={searchField}>
+                  <SearchField aria-label="Search funding cases" placeholder="Find a company…" shape="rounded" value={query} onChange={setQuery} isDisabled={!cases.length} />
+                </div>
+                {(hasFilters || searchTerm) && <Button variant="ghost" size="small" onClick={() => { setFilters(emptyFilters); setQuery(''); searchField.current?.querySelector('input')?.focus(); }}>Clear filters and search</Button>}
               </div>
               <div className="queue-filters" role="group" aria-label="Funding queue filters">
                 {fundingFilters.map(({ key, label, all }) => {
@@ -221,23 +242,22 @@ export function Dashboard() {
                   const options = [...new Set(values.filter((value): value is string => value !== null && value !== ''))];
                   if (key === 'roundMonth') options.sort().reverse();
                   else options.sort((a, b) => a.localeCompare(b));
-                  return <label key={key}>{label}
-                    <select value={filters[key]} onChange={event => setFilters({ ...filters, [key]: event.target.value })} disabled={!cases.length}>
-                      <option value="">{all}</option>
-                      {options.map(value => <option key={value} value={value}>{key === 'roundMonth' ? formatMonth(value) : value}</option>)}
-                    </select>
-                  </label>;
+                  return (
+                    <Select key={key} label={label} className="min-w-0" value={`filter:${filters[key]}`} onChange={value => setFilters(current => ({ ...current, [key]: String(value ?? 'filter:').slice('filter:'.length) }))} isDisabled={!cases.length}>
+                      <SelectItem id="filter:" textValue={all}>{all}</SelectItem>
+                      {options.map(value => {
+                        const optionLabel = key === 'roundMonth' ? formatMonth(value) : value;
+                        return <SelectItem key={value} id={`filter:${value}`} textValue={optionLabel}>{optionLabel}</SelectItem>;
+                      })}
+                    </Select>
+                  );
                 })}
               </div>
-              <div className="queue-search-row">
-                <label className="queue-search"><RiSearchLine size={17} aria-hidden="true" /><input ref={searchInput} type="search" aria-label="Search funding cases" placeholder="Find a company…" value={query} onChange={event => setQuery(event.target.value)} disabled={!cases.length} /></label>
-                {(hasFilters || searchTerm) && <Button variant="secondary" onClick={() => { setFilters(emptyFilters); setQuery(''); searchInput.current?.focus(); }}>Clear filters and search</Button>}
-              </div>
             </div>
-            {queue.state === 'loading' && <p className="queue-message muted" role="status">Loading funding cases…</p>}
-            {queue.state === 'error' && <div className="queue-message" role="alert"><h3>Could not load the queue</h3><p>{queue.message}</p><Button variant="secondary" onClick={() => { setQueue({ state: 'loading' }); setQueueRefresh({ ...queueRefresh }); }}>Retry</Button></div>}
+            {queue.state === 'loading' && <p className="queue-loading text-body-regular muted" role="status"><SpinnerGlyph size="sm" /> Loading funding cases…</p>}
+            {queue.state === 'error' && <div className="queue-message" role="alert"><h3 className="text-headline-semibold">Could not load the queue</h3><p>{queue.message}</p><Button variant="secondary" onClick={() => { setQueue({ state: 'loading' }); setQueueRefresh({ ...queueRefresh }); }}>Retry</Button></div>}
             {queue.state === 'ready' && !visible.length && (
-              <div className="queue-empty"><span className="empty-illustration"><RiFileList2Line size={28} aria-hidden="true" /></span><h3>{cases.length ? 'No matching companies' : 'Your queue is empty'}</h3><p className="muted">{cases.length ? 'Change the filters or search to see more companies.' : 'Fetch from Mindcase to add recently funded companies.'}</p></div>
+              <div className="queue-empty"><span className="empty-illustration"><RiFileList2Line size={24} aria-hidden="true" /></span><h3 className="text-headline-semibold">{cases.length ? 'No matching companies' : 'Your queue is empty'}</h3><p className="text-body-regular muted">{cases.length ? 'Change the filters or search to see more companies.' : 'Fetch from Mindcase to add recently funded companies.'}</p></div>
             )}
             {visible.length > 0 && (
               <Table aria-label="Funding cases" size="sm" className="funding-table">
@@ -249,7 +269,7 @@ export function Dashboard() {
                         setSelection(item.companyId);
                         if (window.matchMedia('(max-width: 1050px)').matches) detailsPanel.current?.focus();
                       }}>
-                        <span><span className="company-name">{item.name}</span><small>{item.sector ?? labels[item.status]} <span className="funding-source" data-refreshed={refreshedCompanyIds?.has(item.companyId) ? '' : undefined}>{refreshedCompanyIds?.has(item.companyId) ? 'API refreshed' : 'Saved in DB'}</span></small></span><RiArrowRightSLine size={17} aria-hidden="true" />
+                        <span><span className="company-name text-body-semibold">{item.name}</span><small className="text-caption-1-regular">{item.sector ?? labels[item.status]} <Chip variant="caption" color={refreshedCompanyIds?.has(item.companyId) ? 'blue' : 'neutral'}>{refreshedCompanyIds?.has(item.companyId) ? 'API refreshed' : 'Saved in DB'}</Chip></small></span><RiArrowRightSLine size={17} aria-hidden="true" />
                       </button>
                     </TableCell>
                     <TableCell>{item.stage}</TableCell><TableCell>{formatMonth(item.roundMonth)}</TableCell>
@@ -258,7 +278,7 @@ export function Dashboard() {
               </Table>
             )}
           </section>
-          <section className="detail-panel" id="case-details" ref={detailsPanel} tabIndex={-1} aria-labelledby="detail-heading"><h2 id="detail-heading">Company details</h2><CaseDetails item={selected} refreshed={selected !== undefined && refreshedCompanyIds?.has(selected.companyId) === true} /></section>
+          <section className="detail-panel" id="case-details" ref={detailsPanel} tabIndex={-1} aria-labelledby="detail-heading"><h2 id="detail-heading" className="text-title-3-semibold">Company details</h2><CaseDetails item={selected} refreshed={selected !== undefined && refreshedCompanyIds?.has(selected.companyId) === true} /></section>
         </div>
       </main>}
     </div>

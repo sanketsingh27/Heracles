@@ -1,12 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { RiArrowRightSLine, RiCloseLine, RiExternalLinkLine, RiSearchLine } from '@remixicon/react';
+import { RiArrowRightSLine, RiBriefcaseLine, RiExternalLinkLine, RiSearchLine } from '@remixicon/react';
+import { Chip } from '@/components/base/badges/chip';
 import { Button, ButtonLink } from '@/components/base/buttons/button';
+import { Drawer, DrawerBody, DrawerFooter, DrawerHeader } from '@/components/base/drawer/drawer';
+import { Input, InputBase } from '@/components/base/input/input';
+import { Label } from '@/components/base/input/label';
+import { Radio, RadioGroup } from '@/components/base/radio/radio';
+import { Select, SelectItem } from '@/components/base/select/select';
+import { Spinner } from '@/components/base/spinner/spinner';
+import { Textarea } from '@/components/base/textarea/textarea';
+import { FIT_BATCH_SIZE, FIT_RESUME_LIMIT } from '../shared/job-fit';
 import {
   employmentTypes, JOB_COST_USD, jobListing, jobRoleTitles, jobsPage, jobsSearchFilters, PAGE_SIZE,
   type JobListing, type JobSearchFilters, type JobsPage,
 } from '../shared/job-listings';
 import { readJson } from './api';
+import { fitLabels, fitOrder, useJobFit } from './job-fit-ranking';
 import { JobTitlesField, roleTitlesForInput } from './job-titles-field';
 import './jobs-board.css';
 
@@ -61,6 +71,11 @@ function sourceLabel(source: Source) {
   return source === 'api' ? 'Treg API' : 'Saved in SQL';
 }
 
+function JobStatus({ status }: { status: Row['status'] }) {
+  const open = status === 'active';
+  return <Chip variant="caption" color={open ? 'lime' : 'neutral'}>{open ? 'Open' : 'Closed'}</Chip>;
+}
+
 function postedLabel(date: string) {
   return dateLabel.format(new Date(`${date}T00:00:00Z`));
 }
@@ -76,11 +91,9 @@ function mergePage(current: Results, page: JobsPage): Results {
 }
 
 function JobDetails({ row, onClose }: { row: Row; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [detail, setDetail] = useState<Detail>({ state: 'loading' });
 
   useEffect(() => {
-    if (dialog.current && !dialog.current.open) dialog.current.showModal();
     const controller = new AbortController();
     readJson(`/api/job-listings/${encodeURIComponent(row.id)}`, jobListing, { signal: controller.signal })
       .then(listing => { if (!controller.signal.aborted) setDetail({ state: 'ready', listing }); })
@@ -95,43 +108,43 @@ function JobDetails({ row, onClose }: { row: Row; onClose: () => void }) {
   const safeApply = apply && ['https:', 'http:'].includes(apply.protocol) && !apply.username && !apply.password ? apply.href : null;
 
   return (
-    <dialog ref={dialog} className="jobs-drawer" aria-labelledby="jobs-drawer-title" onClose={onClose}>
-      <header className="jobs-drawer-header">
-        <div>
-          <p className="muted">{listing.company ?? 'Company not listed'}</p>
-          <h2 id="jobs-drawer-title">{listing.title}</h2>
-        </div>
-        <Button iconOnly leadingIcon={RiCloseLine} variant="secondary" aria-label="Close job details" autoFocus onClick={() => dialog.current?.close()} />
-      </header>
-      <div className="jobs-drawer-body">
+    <Drawer isOpen placement="end" size="lg" isDismissable={false} onOpenChange={open => { if (!open) onClose(); }}>
+      <DrawerHeader
+        title={<span className="text-title-2-semibold wrap-anywhere">{listing.title}</span>}
+        description={listing.company ?? 'Company not listed'}
+        closeLabel="Close job details"
+        className="jobs-drawer-header"
+      />
+      <DrawerBody className="jobs-drawer-body">
         <dl className="jobs-facts">
-          <div><dt>Status</dt><dd>{listing.status === 'active' ? 'Open' : 'Closed'}</dd></div>
+          <div><dt>Status</dt><dd><JobStatus status={listing.status} /></dd></div>
           <div><dt>Location</dt><dd>{listing.location ?? 'Not listed'}</dd></div>
           <div><dt>Posted</dt><dd><time dateTime={listing.postedOn}>{postedLabel(listing.postedOn)}</time></dd></div>
           <div><dt>Employment type</dt><dd>{listing.employmentTypes.map(employmentLabel).join(', ') || 'Not listed'}</dd></div>
           <div><dt>Result source</dt><dd>{sourceLabel(row.source)}</dd></div>
           {detail.state === 'ready' && detail.listing.salary && <div><dt>Salary</dt><dd>{detail.listing.salary}</dd></div>}
         </dl>
-        {detail.state === 'loading' && <p role="status" className="muted">Loading job details…</p>}
+        {detail.state === 'loading' && <p role="status" className="jobs-progress"><Spinner size="sm" aria-hidden />Loading job details…</p>}
         {detail.state === 'error' && <p role="alert" className="jobs-error">{detail.message}</p>}
         {detail.state === 'ready' && <section aria-labelledby="job-description-heading">
           <h3 id="job-description-heading">Job description</h3>
           <p className="jobs-description">{detail.listing.description ?? 'No description was provided.'}</p>
         </section>}
-      </div>
-      {safeApply && <footer className="jobs-drawer-footer">
+      </DrawerBody>
+      {safeApply && <DrawerFooter className="jobs-drawer-footer">
         <ButtonLink
           href={safeApply} target="_blank" rel="noopener noreferrer" trailingIcon={RiExternalLinkLine}
           aria-label={listing.status === 'closed' ? 'View posting (opens in a new tab)' : 'Apply (opens in a new tab)'}
         >
           {listing.status === 'closed' ? 'View posting' : 'Apply'}
         </ButtonLink>
-      </footer>}
-    </dialog>
+      </DrawerFooter>}
+    </Drawer>
   );
 }
 
 export function JobsBoard() {
+  const fit = useJobFit();
   const [checkpoint, setCheckpoint] = useState(readCheckpoint);
   const [filters, setFilters] = useState(() => {
     const defaults = defaultFilters();
@@ -187,6 +200,7 @@ export function JobsBoard() {
   }
 
   function startSearch(search: Search) {
+    fit.reset();
     void fetchPages({ search, rows: [], nextPage: 0, total: null, fetched: 0 }, 1);
   }
 
@@ -218,42 +232,81 @@ export function JobsBoard() {
     Object.entries(results.search.filters).some(([key, value]) => currentFilters[key as keyof JobSearchFilters]?.trim() !== value));
   const quotedPages = results?.total == null ? 4 : Math.max(1, Math.ceil((results.total - results.fetched) / PAGE_SIZE));
   const quoteCost = price(quotedPages * PAGE_SIZE * JOB_COST_USD);
+  const searching = busy !== null;
+  const rows = useMemo(() => results ? fitOrder(results.rows, fit.ranked) : [], [results, fit.ranked]);
+  const unranked = useMemo(() => {
+    const ids: string[] = [];
+    for (const row of results?.rows ?? []) {
+      if (row.status === 'active' && !fit.ranked.has(row.id)) ids.push(row.id);
+      if (ids.length === FIT_BATCH_SIZE) break;
+    }
+    return ids;
+  }, [results, fit.ranked]);
+  const ranking = fit.status.kind === 'queued' || fit.status.kind === 'running';
 
   return (
     <main className="workspace jobs-board" id="jobs">
-      <h1>Jobs</h1>
+      <header className="workspace-title"><h1 className="text-title-1-semibold">Jobs</h1></header>
       <form className="jobs-panel jobs-filter-panel" onSubmit={submit}>
-        <fieldset disabled={busy !== null} className="jobs-controls">
+        <fieldset disabled={searching} className="jobs-controls">
           <legend className="sr-only">Source and job filters</legend>
-          <fieldset className="jobs-source-picker">
-            <legend>Search source</legend>
-            <label><input type="radio" name="jobs-source" checked={source === 'api'} onChange={() => setSource('api')} />Treg API</label>
-            <label><input type="radio" name="jobs-source" checked={source === 'sql'} onChange={() => setSource('sql')} />Saved jobs</label>
-          </fieldset>
+          <RadioGroup
+            name="jobs-source" value={source} isDisabled={searching} orientation="horizontal"
+            onChange={value => setSource(value === 'sql' ? 'sql' : 'api')}
+          >
+            <Label>Search source</Label>
+            <div className="jobs-source-options">
+              <Radio value="api" className="jobs-source-option">Treg API</Radio>
+              <Radio value="sql" className="jobs-source-option">Saved jobs</Radio>
+            </div>
+          </RadioGroup>
           <div className="jobs-filters">
-            <label>From<input required type="date" value={filters.fromDate} max={filters.toDate || undefined} onChange={event => setFilters({ ...filters, fromDate: event.target.value })} /></label>
-            <label>To<input required type="date" value={filters.toDate} min={filters.fromDate || undefined} onChange={event => setFilters({ ...filters, toDate: event.target.value })} /></label>
-            <label>Country<select value={filters.country} onChange={event => setFilters({ ...filters, country: event.target.value })}>
-              {countries.map(country => <option key={country.code} value={country.code}>{country.name}</option>)}
-            </select></label>
-            <label>Company name<input type="search" placeholder="Any company" value={filters.company} maxLength={200} onChange={event => setFilters({ ...filters, company: event.target.value })} /></label>
+            <div className="jobs-native-field">
+              <Label htmlFor="jobs-from-date">From</Label>
+              <InputBase
+                id="jobs-from-date" className="jobs-native-input" type="date" required
+                value={filters.fromDate} max={filters.toDate || undefined}
+                onChange={event => setFilters({ ...filters, fromDate: event.target.value })}
+              />
+            </div>
+            <div className="jobs-native-field">
+              <Label htmlFor="jobs-to-date">To</Label>
+              <InputBase
+                id="jobs-to-date" className="jobs-native-input" type="date" required
+                value={filters.toDate} min={filters.fromDate || undefined}
+                onChange={event => setFilters({ ...filters, toDate: event.target.value })}
+              />
+            </div>
+            <Select label="Country" value={filters.country} isDisabled={searching} onChange={value => {
+              if (typeof value === 'string') setFilters({ ...filters, country: value });
+            }}>
+              {countries.map(country => <SelectItem key={country.code} id={country.code}>{country.name}</SelectItem>)}
+            </Select>
+            <Input
+              label="Company name" type="search" leadingIcon={RiSearchLine} placeholder="Any company"
+              value={filters.company} maxLength={200} isDisabled={searching}
+              onChange={company => setFilters({ ...filters, company })}
+            />
             <JobTitlesField value={filters.title} draft={titleDraft} onChange={(title, draft) => {
               setFilters(current => ({ ...current, title }));
               setTitleDraft(draft);
             }} />
-            <label>Employment type<select value={filters.employmentType} onChange={event => setFilters({ ...filters, employmentType: event.target.value as JobSearchFilters['employmentType'] })}>
-              <option value="">Any type</option>
-              {employmentTypes.map(type => <option key={type} value={type}>{employmentLabel(type)}</option>)}
-            </select></label>
+            <Select label="Employment type" value={filters.employmentType || 'any'} isDisabled={searching} onChange={value => {
+              const type = employmentTypes.find(option => option === value);
+              setFilters({ ...filters, employmentType: type ?? '' });
+            }}>
+              <SelectItem id="any">Any type</SelectItem>
+              {employmentTypes.map(type => <SelectItem key={type} id={type}>{employmentLabel(type)}</SelectItem>)}
+            </Select>
           </div>
-          <div className="jobs-actions">
+          <div className="jobs-actions jobs-filter-actions">
             <Button type="submit" leadingIcon={RiSearchLine}>Search</Button>
-            {source === 'api' && <p className="muted">Up to {price(PAGE_SIZE * JOB_COST_USD)} per API page.</p>}
             {!results && checkpoint && source === 'api' && <Button variant="secondary" onClick={() => {
               setFilters(checkpoint.filters);
               setTitleDraft('');
               startSearch(checkpoint);
             }}>Resume last search</Button>}
+            {source === 'api' && <p className="muted">Up to {price(PAGE_SIZE * JOB_COST_USD)} per API page.</p>}
           </div>
         </fieldset>
       </form>
@@ -262,23 +315,59 @@ export function JobsBoard() {
       {results && <section className="jobs-panel" aria-labelledby="jobs-results-heading">
         <header className="jobs-results-header">
           <h2 id="jobs-results-heading">Results</h2>
-          <p className="muted" role="status">
-            {results.rows.length} {results.rows.length === 1 ? 'job' : 'jobs'} shown
-            {results.total !== null && ` · ${results.total} matches`}
-            {busy ? (stopRequested ? ' · Stopping after this page…' : ' · Loading…') : canPage && results.nextPage !== 0 ? ' · More results available' : ''}
+          <p className="jobs-progress" role="status">
+            {busy && <Spinner size="sm" aria-hidden />}
+            <span>
+              {results.rows.length} {results.rows.length === 1 ? 'job' : 'jobs'} shown
+              {results.total !== null && ` · ${results.total} ${results.total === 1 ? 'match' : 'matches'}`}
+              {busy ? (stopRequested ? ' · Stopping after this page…' : ' · Loading…') : canPage && results.nextPage !== 0 ? ' · More results available' : ''}
+            </span>
           </p>
         </header>
-        {results.rows.length === 0 && !busy && !error && <p className="jobs-empty muted">No jobs match these filters.</p>}
-        {results.rows.length > 0 && <ul className="jobs-list">
-          {results.rows.map(row => <li key={row.id}>
-            <button type="button" className="jobs-result" aria-haspopup="dialog" onClick={() => setSelected(row)}>
-              <span className="jobs-result-primary"><span className="jobs-title">{row.title}</span><span className="muted">{[row.company, row.location].filter(Boolean).join(' · ')}</span></span>
-              <time className="jobs-result-date" dateTime={row.postedOn}>{postedLabel(row.postedOn)}</time>
-              <span className="jobs-status" data-status={row.status}>{row.status === 'active' ? 'Open' : 'Closed'}</span>
-              <span className="jobs-result-source" data-source={row.source}>{sourceLabel(row.source)}</span>
-              <RiArrowRightSLine className="jobs-result-arrow" size={18} aria-hidden="true" />
-            </button>
-          </li>)}
+        {results.rows.length === 0 && !busy && !error && <div className="jobs-empty">
+          <span className="jobs-empty-icon"><RiBriefcaseLine size={22} aria-hidden /></span>
+          <p>No jobs match these filters.</p>
+        </div>}
+        {(unranked.length > 0 || fit.ranked.size > 0) && <details className="jobs-fit">
+          <summary>Rank by fit{fit.ranked.size > 0 && ` · ${fit.ranked.size} ranked`}</summary>
+          <form className="jobs-fit-form" onSubmit={event => { event.preventDefault(); void fit.rank(unranked); }}>
+            <Textarea label="Résumé text" placeholder="Paste your experience, skills, and projects" rows={4}
+              value={fit.resume} onChange={fit.changeResume} maxLength={FIT_RESUME_LIMIT} isReadOnly={ranking} isRequired
+              hint="GPT uses this text to compare your experience with the open jobs shown. Remove contact details before submitting." />
+            <div className="jobs-actions">
+              <Button type="submit" disabled={ranking || searching || filtersChanged || !fit.resume.trim() || !unranked.length}>
+                {unranked.length ? `Rank ${unranked.length} open ${unranked.length === 1 ? 'job' : 'jobs'}` : 'All open jobs ranked'}
+              </Button>
+              {fit.ranked.size > 0 && <Button type="button" variant="secondary" disabled={ranking} onClick={fit.reset}>Clear rankings</Button>}
+              {filtersChanged && <p>Search to apply the current filters.</p>}
+            </div>
+            {ranking && <p className="jobs-progress" role="status"><Spinner size="sm" aria-hidden />
+              {fit.status.kind === 'queued' ? 'Waiting for the GPT runner…' : 'GPT is comparing jobs with your résumé…'}
+            </p>}
+            {fit.status.kind === 'failed' && <p className="jobs-error" role="alert">{fit.status.error}</p>}
+            {!ranking && fit.ranked.size > 0 && <p className="muted" role="status">Showing the strongest matches first.</p>}
+          </form>
+        </details>}
+        {rows.length > 0 && <ul className="jobs-list">
+          {rows.map(row => {
+            const match = row.status === 'active' ? fit.ranked.get(row.id) : undefined;
+            return <li key={row.id}>
+              <button type="button" className="jobs-result" aria-haspopup="dialog" onClick={event => {
+                event.currentTarget.focus({ preventScroll: true });
+                setSelected(row);
+              }}>
+                <span className="jobs-result-primary">
+                  <span className="jobs-title">{row.title}</span>
+                  <span className="muted">{[row.company, row.location].filter(Boolean).join(' · ')}</span>
+                  {match && <span className="jobs-fit-reason"><strong>{fitLabels[match.decision]}</strong> · {match.reason}</span>}
+                </span>
+                <time className="jobs-result-date" dateTime={row.postedOn}>{postedLabel(row.postedOn)}</time>
+                <JobStatus status={row.status} />
+                <Chip variant="caption" color={row.source === 'api' ? 'blue' : 'soft'}>{sourceLabel(row.source)}</Chip>
+                <RiArrowRightSLine className="jobs-result-arrow" size={18} aria-hidden="true" />
+              </button>
+            </li>;
+          })}
         </ul>}
         {canPage && (results.nextPage !== 0 || error) && <footer className="jobs-pagination">
           <div className="jobs-actions">

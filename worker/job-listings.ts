@@ -240,6 +240,14 @@ export async function jobListingsSearchRoute(request: Request, env: IntegrationE
   return json(await searchTreg(env, filters, roleTitles, searchId, page));
 }
 
+export async function savedJobListings(db: D1Database, ids: string[]) {
+  const rows = await db.prepare(`
+    SELECT details_json FROM job_listings
+    WHERE provider = ? AND provider_job_id IN (SELECT value FROM json_each(?))
+  `).bind(provider, JSON.stringify(ids)).all<{ details_json: string }>();
+  return rows.results.map(row => jobListing.parse(JSON.parse(row.details_json)));
+}
+
 export async function jobListingRoute(encodedId: string, db: D1Database) {
   let id: string;
   try {

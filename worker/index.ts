@@ -5,7 +5,8 @@ import { importFunding, listCases } from './cases';
 import type { IntegrationEnv } from './env';
 import { mailboxRoute } from './gmail';
 import { ApiError, json, readBody, requireSetting } from './http';
-import { jobRoute, runnerRoute } from './jobs';
+import { readJobFit, startJobFit } from './job-fit';
+import { fitRunnerRoute, jobRoute, runnerRoute } from './jobs';
 import { jobListingRoute, jobListingsSearchRoute } from './job-listings';
 import { syncFunding } from './mindcase';
 import { contactRoute } from './monid';
@@ -23,6 +24,8 @@ async function route(request: Request, env: IntegrationEnv) {
   if (local || (url.protocol === 'https:' && url.origin === env.OPERATOR_ORIGIN)) {
     if (method === 'POST' && pathname === '/api/runner/claim') return runnerRoute(request, env, 'claim');
     if (method === 'POST' && pathname === '/api/runner/complete') return runnerRoute(request, env, 'complete');
+    if (method === 'POST' && pathname === '/api/runner/fit-claim') return fitRunnerRoute(request, env, 'fit-claim');
+    if (method === 'POST' && pathname === '/api/runner/fit-complete') return fitRunnerRoute(request, env, 'fit-complete');
   }
   if (!local && url.origin !== env.OPERATOR_ORIGIN) throw new ApiError(404, 'Route not found.');
   if (!await operatorAllowed(request, url, env)) throw new ApiError(403, 'Cloudflare Access sign-in is required.');
@@ -36,6 +39,9 @@ async function route(request: Request, env: IntegrationEnv) {
 
   if (pathname === '/api/cases' && method === 'GET') return json(await listCases(env.DB));
   if (pathname === '/api/job-listings/search' && method === 'POST') return jobListingsSearchRoute(request, env);
+  if (pathname === '/api/job-fit' && method === 'POST') return startJobFit(request, env);
+  const fitMatch = /^\/api\/job-fit\/([a-f0-9-]{36})$/.exec(pathname);
+  if (fitMatch && method === 'GET') return readJobFit(fitMatch[1], env.DB);
   const listingMatch = /^\/api\/job-listings\/([^/]+)$/.exec(pathname);
   if (listingMatch && method === 'GET') return jobListingRoute(listingMatch[1], env.DB);
   if (pathname === '/api/funding/sync' && method === 'POST') {
