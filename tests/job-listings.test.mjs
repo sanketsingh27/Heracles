@@ -206,3 +206,45 @@ test('saved job details separate work locations from other Indian places without
       ? [place.kind] : [place.kind, place.place]), expected, description ?? 'No description');
   }
 });
+
+test('saved city options come from workplaces and city search filters before pagination', async () => {
+  const scoped = { country: 'IN', fromDate: '2026-09-01', toDate: '2026-09-30' };
+  const insert = DB.prepare(`
+    INSERT INTO job_listings
+      (provider, provider_job_id, posted_on, company_key, title_key, countries_json, employment_types_json, details_json, fetched_at)
+    VALUES ('jobspipe', ?, ?, 'acme', 'engineer', ?, '["full-time"]', ?, 0)
+  `);
+  const listing = (id, location, description, date = scoped.toDate, country = 'IN') => insert.bind(
+    id, date, JSON.stringify([country]), JSON.stringify({
+      id, title: 'Engineer', company: 'Acme', location, description, postedOn: date, status: 'active',
+      employmentTypes: ['full-time'], applyUrl: null, salary: null,
+    }),
+  );
+  await DB.batch([
+    ...Array.from({ length: 101 }, (_, index) => listing(`city-pune-${index}`, 'Pune, Maharashtra', 'Travel to Delhi.')),
+    listing('city-bangalore', 'Bangalore', null, '2026-09-02'),
+    listing('city-multi', 'India', 'Location: Bengaluru or Kochi.', '2026-09-01'),
+    listing('city-outside-period', 'Jaipur', null, '2026-08-31'),
+    listing('city-outside-country', 'Hyderabad, Pakistan', null, scoped.toDate, 'PK'),
+  ]);
+  const suggestions = await call(`/api/job-listing-cities?${new URLSearchParams(scoped)}`);
+  assert.equal(suggestions.status, 200);
+  const { cities } = await suggestions.json();
+  assert.deepEqual(cities.map(city => city.name), ['Bengaluru', 'Kochi', 'Pune']);
+  assert.ok(cities[0].aliases.includes('Bangalore'));
+
+  const response = await search({ source: 'sql', filters: scoped, city: 'Bengaluru' });
+  assert.equal(response.status, 200);
+  const page = await response.json();
+  assert.equal(page.total, 2);
+  assert.deepEqual(page.jobs.map(job => job.id), ['city-bangalore', 'city-multi']);
+  assert.equal(page.nextPage, null);
+
+  const first = await (await search({ source: 'sql', filters: scoped, city: 'Pune' })).json();
+  const last = await (await search({ source: 'sql', filters: scoped, city: 'Pune', page: 4 })).json();
+  assert.equal(first.nextPage, 1);
+  assert.equal(last.total, 101);
+  assert.equal(last.jobs.length, 1);
+  assert.equal(last.nextPage, null);
+  assert.equal((await search({ source: 'api', filters: scoped, city: 'Pune' })).status, 422);
+});

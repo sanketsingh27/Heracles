@@ -1,4 +1,4 @@
-import type { IndiaPlaceMention } from '../shared/job-listings';
+import type { CityOption, IndiaPlaceMention, JobListing } from '../shared/job-listings';
 
 // ponytail: This catalog covers common job markets, not every locality. Extend it from missed listings.
 const placesByRegion: Record<string, string> = {
@@ -45,12 +45,16 @@ const needsRegion = /^(?:anand|aurangabad|bilaspur|durgapur|kota|madras|mandi|pu
 const aliasKey = (text: string) => text.toLowerCase().replace(/[\s\p{Pd}]+/gu, ' ');
 const aliasPattern = (text: string) => aliasKey(text).replaceAll(' ', '[\\s\\p{Pd}]+');
 const catalog = new Map<string, { place: string; region: RegExp | null }>();
-for (const [region, cities] of Object.entries(placesByRegion)) {
+const cities = new Map<string, CityOption>();
+for (const [region, regionCities] of Object.entries(placesByRegion)) {
   const regionNames = region.split('|');
   const regionPattern = new RegExp(`^(?:${regionNames.map(aliasPattern).join('|')})(?![\\p{L}\\p{N}])`, 'iu');
-  for (const entry of cities ? [region, ...cities.split('; ')] : [region]) {
+  for (const entry of regionCities ? [region, ...regionCities.split('; ')] : [region]) {
     const [place, ...aliases] = entry.split('|');
     const location = { place, region: entry === region ? null : regionPattern };
+    if (entry !== region || /^(?:Chandigarh|Delhi|Delhi NCR|Puducherry)$/.test(place)) {
+      cities.set(place, { name: place, aliases });
+    }
     for (const alias of [place, ...aliases]) catalog.set(aliasKey(alias), location);
   }
 }
@@ -74,6 +78,43 @@ function excerpt(text: string, index: number, length: number) {
   return `${start ? '…' : ''}${text.slice(start, end).trim()}${end < text.length ? '…' : ''}`;
 }
 
+function* matchIndiaPlaces(text: string) {
+  let regionQualifierEnd = -1;
+  for (const match of text.matchAll(locationPattern)) {
+    if (match.index < regionQualifierEnd) continue;
+    const name = aliasKey(match[0]);
+    const entry = catalog.get(name);
+    if (!entry) continue;
+    const end = match.index + match[0].length;
+    const suffix = text.slice(end);
+    const separator = qualifier.exec(suffix);
+    const following = separator ? suffix.slice(separator[0].length) : '';
+    if (foreignQualifier.test(following)) continue;
+    const region = entry.region?.exec(following)?.[0];
+    if (needsRegion.test(name) && !region && !/^india\b/i.test(following)) continue;
+    if (region && separator) regionQualifierEnd = end + separator[0].length + region.length;
+    yield { place: entry.place, index: match.index, length: match[0].length };
+  }
+}
+
+export function indiaCity(name: string) {
+  const place = catalog.get(aliasKey(name))?.place;
+  return place ? cities.get(place) : undefined;
+}
+
+export function jobCities({ location, description }: Pick<JobListing, 'location' | 'description'>) {
+  const names = new Set<string>();
+  if (location) {
+    for (const { place } of matchIndiaPlaces(location)) {
+      if (cities.has(place)) names.add(place);
+    }
+  }
+  for (const match of detectIndiaPlaces(description)) {
+    if (match.kind === 'work' && cities.has(match.place)) names.add(match.place);
+  }
+  return names;
+}
+
 export function detectIndiaPlaces(description: string | null): IndiaPlaceMention[] {
   if (!description) return [];
   const found = new Map<string, IndiaPlaceMention>();
@@ -94,22 +135,9 @@ export function detectIndiaPlaces(description: string | null): IndiaPlaceMention
       if (remote && !other && !/\b(?:no|outside|ineligible)\b/i.test(clause) && !found.has('remote-india')) {
         found.set('remote-india', { kind: 'remote-india', evidence: excerpt(clause, remote.index, remote[0].length) });
       }
-      let regionQualifierEnd = -1;
-      for (const match of clause.matchAll(locationPattern)) {
-        if (match.index < regionQualifierEnd) continue;
-        const name = aliasKey(match[0]);
-        const entry = catalog.get(name);
-        if (!entry) continue;
-        const end = match.index + match[0].length;
-        const suffix = clause.slice(end);
-        const separator = qualifier.exec(suffix);
-        const following = separator ? suffix.slice(separator[0].length) : '';
-        if (foreignQualifier.test(following)) continue;
-        const region = entry.region?.exec(following)?.[0];
-        if (needsRegion.test(name) && !region && !/^india\b/i.test(following)) continue;
-        if (region && separator) regionQualifierEnd = end + separator[0].length + region.length;
-        if (!found.has(entry.place) || (work && found.get(entry.place)?.kind === 'mention')) {
-          found.set(entry.place, { kind: work ? 'work' : 'mention', place: entry.place, evidence: excerpt(clause, match.index, match[0].length) });
+      for (const { place, index, length } of matchIndiaPlaces(clause)) {
+        if (!found.has(place) || (work && found.get(place)?.kind === 'mention')) {
+          found.set(place, { kind: work ? 'work' : 'mention', place, evidence: excerpt(clause, index, length) });
         }
       }
     }

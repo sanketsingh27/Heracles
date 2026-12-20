@@ -4,6 +4,8 @@ export const PAGE_SIZE = 25;
 export const JOB_COST_USD = 0.00196;
 export const employmentTypes = ['full-time', 'part-time', 'contract', 'temporary', 'internship'] as const;
 export const jobRoleTitles = z.array(z.string().trim().min(1).max(200)).max(150);
+export const cityOption = z.object({ name: z.string().min(1).max(100), aliases: z.array(z.string()) });
+export const savedCityOptions = z.object({ cities: z.array(cityOption) });
 
 export const jobsSearchFilters = z.object({
   fromDate: z.iso.date(),
@@ -52,3 +54,4 @@ export type JobListing = z.infer<typeof jobListing>;
 export type JobListingDetail = z.infer<typeof jobListingDetail>;
 export type IndiaPlaceMention = z.infer<typeof indiaPlaceMention>;
 export type JobsPage = z.infer<typeof jobsPage>;
+export type CityOption = z.infer<typeof cityOption>;

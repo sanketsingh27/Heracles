@@ -63,6 +63,10 @@
   max-width: 100%;
 }
 
+.jobs-city-options {
+  min-inline-size: var(--trigger-width);
+}
+
 .job-title-picker {
   position: relative;
   min-width: 0;
@@ -222,6 +226,10 @@
   @apply text-text-secondary tabular-nums;
 }
 
+.jobs-result-source {
+  @apply inline-grid size-7 place-items-center rounded-lg bg-background-secondary-default text-text-secondary;
+}
+
 .jobs-result-arrow {
   @apply text-foreground-icon-secondary;
   justify-self: end;
@@ -329,9 +337,15 @@
   padding-block-start: 12px;
 }
 
+@container jobs (width >= 55rem) {
+  .jobs-filters {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 @container jobs (width >= 70rem) {
   .jobs-filters {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(7, minmax(0, 1fr));
   }
 }
 

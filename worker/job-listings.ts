@@ -1,13 +1,14 @@
 import { z } from 'zod';
-import { JOB_COST_USD, PAGE_SIZE, jobListing, jobRoleTitles, jobsPage, jobsSearchFilters, type JobListing, type JobSearchFilters, type JobsPage } from '../shared/job-listings';
+import { JOB_COST_USD, PAGE_SIZE, jobListing, jobRoleTitles, jobsPage, jobsSearchFilters, type CityOption, type JobListing, type JobSearchFilters, type JobsPage } from '../shared/job-listings';
 import type { IntegrationEnv } from './env';
-import { detectIndiaPlaces } from './india-job-places';
+import { detectIndiaPlaces, indiaCity, jobCities } from './india-job-places';
 import { ApiError, json, readBody, requireSetting } from './http';
 
 const provider = 'jobspipe';
 const listingPageRequest = z.object({
   source: z.enum(['api', 'sql']),
   filters: jobsSearchFilters,
+  city: z.string().trim().min(1).max(100).optional(),
   roleTitles: jobRoleTitles.optional(),
   searchId: z.uuid().optional(),
   page: z.number().int().nonnegative().max(Math.floor(Number.MAX_SAFE_INTEGER / PAGE_SIZE)).default(0),
@@ -97,23 +98,69 @@ function normalizeJob(row: ProviderJob) {
   return { detail, countries };
 }
 
-async function searchSaved(db: D1Database, filters: JobSearchFilters, titles: string[], page: number): Promise<JobsPage> {
+const savedScope = `
+  WHERE provider = ? AND posted_on BETWEEN ? AND ?
+    AND EXISTS (SELECT 1 FROM json_each(countries_json) WHERE value = ?)
+`;
+const savedOrder = ' ORDER BY posted_on DESC, provider_job_id ASC';
+
+async function* scanSavedListings(db: D1Database, conditions: string, args: (string | number)[]) {
+  const select = 'SELECT posted_on, provider_job_id, details_json FROM job_listings ' + conditions;
+  const first = db.prepare(select + savedOrder + ' LIMIT 100');
+  const next = db.prepare(select +
+    ' AND (posted_on < ? OR (posted_on = ? AND provider_job_id > ?))' + savedOrder + ' LIMIT 100');
+  let statement = first.bind(...args);
+  while (true) {
+    const { results } = await statement.all<{ posted_on: string; provider_job_id: string; details_json: string }>();
+    for (const row of results) yield jobListing.parse(JSON.parse(row.details_json));
+    const last = results.at(-1);
+    if (!last || results.length < 100) return;
+    statement = next.bind(...args, last.posted_on, last.posted_on, last.provider_job_id);
+  }
+}
+
+export async function savedJobCitiesRoute(params: URLSearchParams, db: D1Database) {
+  const filters = jobsSearchFilters.safeParse(Object.fromEntries(params));
+  if (!filters.success) throw new ApiError(422, filters.error.issues[0].message);
+  const { country, fromDate, toDate } = filters.data;
+  const found = new Map<string, CityOption>();
+  if (country === 'IN') {
+    for await (const listing of scanSavedListings(db, savedScope, [provider, fromDate, toDate, country])) {
+      for (const name of jobCities(listing)) {
+        const city = indiaCity(name);
+        if (city) found.set(city.name, city);
+      }
+    }
+  }
+  return json({ cities: [...found.values()].sort((a, b) => a.name.localeCompare(b.name)) });
+}
+
+async function searchSaved(db: D1Database, filters: JobSearchFilters, titles: string[], page: number, city?: string): Promise<JobsPage> {
   const offset = page * PAGE_SIZE;
   const company = companyKey(filters.company);
   const titleTerms = JSON.stringify(titles.map(title => title.toLowerCase()));
-  const conditions = `
-    WHERE provider = ? AND posted_on BETWEEN ? AND ?
-      AND EXISTS (SELECT 1 FROM json_each(countries_json) WHERE value = ?)
+  const conditions = savedScope + `
       AND (? = '' OR company_key = ? OR instr(company_key, ? || ' ') = 1)
       AND (? = 0 OR EXISTS (SELECT 1 FROM json_each(?) WHERE instr(title_key, value) > 0))
       AND (? = '' OR EXISTS (SELECT 1 FROM json_each(employment_types_json) WHERE value = ?))
   `;
   const args = [provider, filters.fromDate, filters.toDate, filters.country, company, company, company,
     titles.length, titleTerms, filters.employmentType, filters.employmentType];
+  if (city) {
+    const jobs: JobListing[] = [];
+    let total = 0;
+    for await (const listing of scanSavedListings(db, conditions, args)) {
+      if (!jobCities(listing).has(city)) continue;
+      if (total >= offset && jobs.length < PAGE_SIZE) jobs.push(listing);
+      total++;
+    }
+    const fetched = Math.min(total, offset + jobs.length);
+    return jobsPage.parse({ jobs, source: 'sql', total, page, fetched, costUsd: 0, nextPage: fetched < total ? page + 1 : null });
+  }
   const [count, list] = await db.batch<{ total: number; details_json: string }>([
     db.prepare('SELECT count(*) AS total FROM job_listings ' + conditions).bind(...args),
     db.prepare('SELECT details_json FROM job_listings ' + conditions +
-      ' ORDER BY posted_on DESC, provider_job_id ASC LIMIT ? OFFSET ?').bind(...args, PAGE_SIZE, offset),
+      savedOrder + ' LIMIT ? OFFSET ?').bind(...args, PAGE_SIZE, offset),
   ]);
   const total = count.results[0]?.total ?? 0;
   const fetched = Math.min(total, offset + list.results.length);
@@ -235,8 +282,12 @@ async function searchTreg(env: IntegrationEnv, filters: JobSearchFilters, roleTi
 export async function jobListingsSearchRoute(request: Request, env: IntegrationEnv) {
   const parsed = listingPageRequest.safeParse(await readBody(request));
   if (!parsed.success) throw new ApiError(422, parsed.error.issues[0].message);
-  const { source, filters, roleTitles, searchId, page } = parsed.data;
-  if (source === 'sql') return json(await searchSaved(env.DB, filters, titlesForSearch(filters, roleTitles), page));
+  const { source, filters, roleTitles, searchId, page, city } = parsed.data;
+  const cityOption = city ? indiaCity(city) : undefined;
+  if (city && (source !== 'sql' || filters.country !== 'IN' || !cityOption)) {
+    throw new ApiError(422, 'Choose an Indian city for a saved jobs search.');
+  }
+  if (source === 'sql') return json(await searchSaved(env.DB, filters, titlesForSearch(filters, roleTitles), page, cityOption?.name));
   if (!searchId) throw new ApiError(422, 'A search ID is required for a Treg search.');
   return json(await searchTreg(env, filters, roleTitles, searchId, page));
 }

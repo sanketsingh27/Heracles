@@ -78,6 +78,8 @@ Set `HERACLES_ORIGIN`, `RUNNER_TOKEN`, and `CODEX_API_KEY` in the runner's priva
 
 ### Find Indian places in a job description
 
+On the **Jobs** board, select **India** and enter a name in **City**. The list shows cities from saved jobs in the selected date range. Select a city, then choose **Search**. A city selection switches the source to **Saved jobs**. The database icon marks saved results. The cloud download icon marks results fetched from Treg in the current search.
+
 Open a job on the **Jobs** board. **Places in the job description** shows work locations and other places in separate groups. Read the quote under each place to see why it appears. The provider's **Location** field does not change.
 
 The Worker checks the saved description when you open the job. It uses a local catalog of Indian cities, states, union territories, and aliases. A plain “Remote” does not mean “Remote within India.” The detector does not cover every place or phrase, so an absent match does not mean the job is unavailable in that place. This check does not call an external service.

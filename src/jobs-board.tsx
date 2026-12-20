@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { RiArrowRightSLine, RiBriefcaseLine, RiExternalLinkLine, RiMapPin2Line, RiSearchLine } from '@remixicon/react';
+import { RiArrowRightSLine, RiBriefcaseLine, RiDatabase2Line, RiDownloadCloud2Line, RiExternalLinkLine, RiMapPin2Line, RiSearchLine } from '@remixicon/react';
 import { Chip } from '@/components/base/badges/chip';
 import { Button, ButtonLink } from '@/components/base/buttons/button';
 import { Drawer, DrawerBody, DrawerFooter, DrawerHeader } from '@/components/base/drawer/drawer';
@@ -16,6 +16,7 @@ import {
   type JobListingDetail, type JobSearchFilters, type JobsPage,
 } from '../shared/job-listings';
 import { readJson } from './api';
+import { JobCityField, type CityFieldValue } from './job-city-field';
 import { fitLabels, fitOrder, useJobFit } from './job-fit-ranking';
 import { JobTitlesField, roleTitlesForInput } from './job-titles-field';
 import './jobs-board.css';
@@ -23,6 +24,7 @@ import './jobs-board.css';
 const checkpointKey = 'heracles.jobs-search';
 const searchPath = '/api/job-listings/search';
 const dateLabel = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const emptyCity: CityFieldValue = { kind: 'draft', text: '' };
 const regionNames = new Intl.DisplayNames('en', { type: 'region' });
 const countryCodes = 'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW';
 const countries = countryCodes.split(' ')
@@ -30,7 +32,7 @@ const countries = countryCodes.split(' ')
   .sort((a, b) => a.name.localeCompare(b.name));
 
 type Source = JobsPage['source'];
-type Search = { filters: JobSearchFilters; source: Source; searchId?: string; roleTitles?: string[] };
+type Search = { filters: JobSearchFilters; source: Source; city?: string; searchId?: string; roleTitles?: string[] };
 type Row = JobsPage['jobs'][number] & { source: Source };
 type Results = { search: Search; rows: Row[]; nextPage: number | null; total: number | null; fetched: number };
 type Detail = { state: 'loading' } | { state: 'ready'; listing: JobListingDetail } | { state: 'error'; message: string };
@@ -67,8 +69,14 @@ function employmentLabel(type: string) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-function sourceLabel(source: Source) {
-  return source === 'api' ? 'Treg API' : 'Saved in SQL';
+function JobSource({ source }: { source: Source }) {
+  const cached = source === 'sql';
+  const Icon = cached ? RiDatabase2Line : RiDownloadCloud2Line;
+  const label = cached ? 'Saved job' : 'Fetched from Treg';
+  return <span className="jobs-result-source" title={label}>
+    <Icon size={16} aria-hidden="true" />
+    <span className="sr-only">{label}</span>
+  </span>;
 }
 
 function JobStatus({ status }: { status: Row['status'] }) {
@@ -151,7 +159,7 @@ function JobDetails({ row, onClose }: { row: Row; onClose: () => void }) {
           <div><dt>Location</dt><dd>{listing.location ?? 'Not listed'}</dd></div>
           <div><dt>Posted</dt><dd><time dateTime={listing.postedOn}>{postedLabel(listing.postedOn)}</time></dd></div>
           <div><dt>Employment type</dt><dd>{listing.employmentTypes.map(employmentLabel).join(', ') || 'Not listed'}</dd></div>
-          <div><dt>Result source</dt><dd>{sourceLabel(row.source)}</dd></div>
+          <div><dt>Result source</dt><dd><JobSource source={row.source} /></dd></div>
           {detail.state === 'ready' && detail.listing.salary && <div><dt>Salary</dt><dd>{detail.listing.salary}</dd></div>}
         </dl>
         {detail.state === 'ready' && <JobPlaces places={detail.listing.indiaPlaces} />}
@@ -182,6 +190,7 @@ export function JobsBoard() {
     return { ...defaults, ...checkpoint?.filters, toDate: defaults.toDate, employmentType: defaults.employmentType };
   });
   const [titleDraft, setTitleDraft] = useState('');
+  const [cityField, setCityField] = useState(emptyCity);
   const [source, setSource] = useState<Source>('api');
   const [results, setResults] = useState<Results | null>(null);
   const [selected, setSelected] = useState<Row | null>(null);
@@ -236,15 +245,20 @@ export function JobsBoard() {
   }
 
   const currentFilters = { ...filters, title: [filters.title, titleDraft.trim()].filter(Boolean).join(', ') };
+  const city = cityField.kind === 'selected' ? cityField.text : undefined;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!city && cityField.text.trim()) {
+      setError('Choose a city from the suggestions or clear the City field.');
+      return;
+    }
     const parsed = jobsSearchFilters.safeParse(currentFilters);
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? 'Check the search filters.');
       return;
     }
-    const search: Search = { filters: parsed.data, source };
+    const search: Search = { filters: parsed.data, source, city };
     const roleTitles = roleTitlesForInput(parsed.data.title);
     if (parsed.data.title && (roleTitles.length !== 1 || roleTitles[0] !== parsed.data.title)) search.roleTitles = roleTitles;
     setFilters(parsed.data);
@@ -259,7 +273,8 @@ export function JobsBoard() {
 
   const canPage = results !== null && results.nextPage !== null;
   const canFetchRemaining = canPage && results.search.source === 'api' && results.nextPage !== 0;
-  const filtersChanged = results !== null && (source !== results.search.source ||
+  const filtersChanged = results !== null && (source !== results.search.source || city !== results.search.city ||
+    (cityField.kind === 'draft' && cityField.text.trim() !== '') ||
     Object.entries(results.search.filters).some(([key, value]) => currentFilters[key as keyof JobSearchFilters]?.trim() !== value));
   const quotedPages = results?.total == null ? 4 : Math.max(1, Math.ceil((results.total - results.fetched) / PAGE_SIZE));
   const quoteCost = price(quotedPages * PAGE_SIZE * JOB_COST_USD);
@@ -283,7 +298,10 @@ export function JobsBoard() {
           <legend className="sr-only">Source and job filters</legend>
           <RadioGroup
             name="jobs-source" value={source} isDisabled={searching} orientation="horizontal"
-            onChange={value => setSource(value === 'sql' ? 'sql' : 'api')}
+            onChange={value => {
+              if (value === 'api') setCityField(emptyCity);
+              setSource(value === 'sql' ? 'sql' : 'api');
+            }}
           >
             <Label>Search source</Label>
             <div className="jobs-source-options">
@@ -297,7 +315,10 @@ export function JobsBoard() {
               <InputBase
                 id="jobs-from-date" className="jobs-native-input" type="date" required
                 value={filters.fromDate} max={filters.toDate || undefined}
-                onChange={event => setFilters({ ...filters, fromDate: event.target.value })}
+                onChange={event => {
+                  setFilters({ ...filters, fromDate: event.target.value });
+                  setCityField(emptyCity);
+                }}
               />
             </div>
             <div className="jobs-native-field">
@@ -305,14 +326,24 @@ export function JobsBoard() {
               <InputBase
                 id="jobs-to-date" className="jobs-native-input" type="date" required
                 value={filters.toDate} min={filters.fromDate || undefined}
-                onChange={event => setFilters({ ...filters, toDate: event.target.value })}
+                onChange={event => {
+                  setFilters({ ...filters, toDate: event.target.value });
+                  setCityField(emptyCity);
+                }}
               />
             </div>
             <Select label="Country" value={filters.country} isDisabled={searching} onChange={value => {
-              if (typeof value === 'string') setFilters({ ...filters, country: value });
+              if (typeof value === 'string') {
+                setFilters({ ...filters, country: value });
+                setCityField(emptyCity);
+              }
             }}>
               {countries.map(country => <SelectItem key={country.code} id={country.code}>{country.name}</SelectItem>)}
             </Select>
+            <JobCityField filters={filters} value={cityField} disabled={searching} onChange={value => {
+              setCityField(value);
+              if (value.kind === 'selected') setSource('sql');
+            }} />
             <Input
               label="Company name" type="search" leadingIcon={RiSearchLine} placeholder="Any company"
               value={filters.company} maxLength={200} isDisabled={searching}
@@ -335,6 +366,7 @@ export function JobsBoard() {
             {!results && checkpoint && source === 'api' && <Button variant="secondary" onClick={() => {
               setFilters(checkpoint.filters);
               setTitleDraft('');
+              setCityField(emptyCity);
               startSearch(checkpoint);
             }}>Resume last search</Button>}
             {source === 'api' && <p className="muted">Up to {price(PAGE_SIZE * JOB_COST_USD)} per API page.</p>}
@@ -394,7 +426,7 @@ export function JobsBoard() {
                 </span>
                 <time className="jobs-result-date" dateTime={row.postedOn}>{postedLabel(row.postedOn)}</time>
                 <JobStatus status={row.status} />
-                <Chip variant="caption" color={row.source === 'api' ? 'blue' : 'soft'}>{sourceLabel(row.source)}</Chip>
+                <JobSource source={row.source} />
                 <RiArrowRightSLine className="jobs-result-arrow" size={18} aria-hidden="true" />
               </button>
             </li>;

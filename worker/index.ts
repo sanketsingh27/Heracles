@@ -7,7 +7,7 @@ import { mailboxRoute } from './gmail';
 import { ApiError, json, readBody, requireSetting } from './http';
 import { readJobFit, startJobFit } from './job-fit';
 import { fitRunnerRoute, jobRoute, runnerRoute } from './jobs';
-import { jobListingRoute, jobListingsSearchRoute } from './job-listings';
+import { jobListingRoute, jobListingsSearchRoute, savedJobCitiesRoute } from './job-listings';
 import { syncFunding } from './mindcase';
 import { contactRoute } from './monid';
 
@@ -39,6 +39,7 @@ async function route(request: Request, env: IntegrationEnv) {
 
   if (pathname === '/api/cases' && method === 'GET') return json(await listCases(env.DB));
   if (pathname === '/api/job-listings/search' && method === 'POST') return jobListingsSearchRoute(request, env);
+  if (pathname === '/api/job-listing-cities' && method === 'GET') return savedJobCitiesRoute(url.searchParams, env.DB);
   if (pathname === '/api/job-fit' && method === 'POST') return startJobFit(request, env);
   const fitMatch = /^\/api\/job-fit\/([a-f0-9-]{36})$/.exec(pathname);
   if (fitMatch && method === 'GET') return readJobFit(fitMatch[1], env.DB);
