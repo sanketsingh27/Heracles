@@ -7,6 +7,9 @@ export interface IntegrationEnv extends Env {
   GMAIL_CLIENT_SECRET?: string;
   GMAIL_DRAFT_REFRESH_TOKEN?: string;
   GMAIL_READ_REFRESH_TOKEN?: string;
+  GMAIL_SEND_REFRESH_TOKEN?: string;
+  JOB_OUTREACH_LOOKUP_ENABLED?: string;
+  JOB_OUTREACH_DISPATCH_ENABLED?: string;
   GMAIL_FROM_EMAIL?: string;
   RUNNER_TOKEN?: string;
   OPENAI_API_KEY?: string;

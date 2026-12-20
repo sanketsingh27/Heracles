@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { outreachAddress, type Approval } from '../shared/job-outreach';
 import type { IntegrationEnv } from './env';
 import { ApiError, json, providerJson, readBody, requireSetting } from './http';
 
@@ -98,6 +99,65 @@ function mime(options: { from: string; to: string; subject: string; body: string
     `--${boundary}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', text,
     `--${boundary}`, 'Content-Type: application/pdf; name="artifact.pdf"', 'Content-Disposition: attachment; filename="artifact.pdf"',
     'Content-Transfer-Encoding: base64', '', base64(pdf).match(/.{1,76}/g)?.join('\r\n') ?? '', `--${boundary}--`, ''].join('\r\n');
+}
+
+export function outreachSender(env: IntegrationEnv): string | null {
+  const configured = env.GMAIL_FROM_EMAIL?.trim();
+  if (!configured) return null;
+  const parsed = outreachAddress.safeParse(configured);
+  return parsed.success ? parsed.data : null;
+}
+
+export async function authorizeOutreachSender(env: IntegrationEnv, expectedSender: string): Promise<string> {
+  const sender = outreachSender(env);
+  if (!sender || sender.toLowerCase() !== expectedSender.toLowerCase()) {
+    throw new ApiError(503, 'Configure the approved Gmail sender and reconnect its send-only account before approving again.');
+  }
+  try {
+    const body = new URLSearchParams({
+      client_id: requireSetting(env.GMAIL_CLIENT_ID, 'GMAIL_CLIENT_ID'),
+      client_secret: requireSetting(env.GMAIL_CLIENT_SECRET, 'GMAIL_CLIENT_SECRET'),
+      refresh_token: requireSetting(env.GMAIL_SEND_REFRESH_TOKEN, 'GMAIL_SEND_REFRESH_TOKEN'),
+      grant_type: 'refresh_token',
+    });
+    return parseProvider(tokenResponse, await providerJson('Google OAuth', 'https://oauth2.googleapis.com/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body,
+    })).access_token;
+  } catch {
+    throw new ApiError(503, 'Reconnect the Gmail send-only account, then review and approve the message again.');
+  }
+}
+
+export async function sendOutreachMessage(token: string, approval: Approval): Promise<
+  { kind: 'sent'; messageId: string } | { kind: 'blocked' | 'needs_review'; reason: string }
+> {
+  const raw = urlEncoded(mime({
+    from: approval.sender, to: approval.recipient, subject: approval.subject, body: approval.body,
+    messageId: `<${crypto.randomUUID()}@heracles.local>`,
+  }));
+  let response: Response;
+  try {
+    response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ raw }), redirect: 'error', signal: AbortSignal.timeout(20_000),
+    });
+  } catch {
+    return { kind: 'needs_review', reason: 'Gmail may have accepted this message. Check Gmail Sent before taking any action.' };
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
+      return { kind: 'blocked', reason: `Gmail rejected the message (HTTP ${response.status}). Review the issue and approve again.` };
+    }
+    return { kind: 'needs_review', reason: 'Gmail may have accepted this message. Check Gmail Sent before taking any action.' };
+  }
+  try {
+    const result = z.object({ id: z.string().regex(/^[A-Za-z0-9_-]+$/) }).safeParse(await response.json());
+    if (result.success) return { kind: 'sent', messageId: result.data.id };
+  } catch {
+    // The submission may already have succeeded.
+  }
+  return { kind: 'needs_review', reason: 'Gmail returned an uncertain response. Check Gmail Sent before taking any action.' };
 }
 
 export async function mailboxRoute(request: Request, env: IntegrationEnv, companyId: string, action: 'draft' | 'thread' | 'follow-up'): Promise<Response> {
