@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { jobInput, jobList, jobResult, jobSummary } from '../shared/jobs';
 import type { IntegrationEnv } from './env';
 import { ApiError, json, readBody, requireSetting } from './http';
-import { claimJobFit, completeJobFit } from './job-fit';
 
 const completion = z.discriminatedUnion('outcome', [
   z.object({ id: z.uuid(), leaseToken: z.uuid(), outcome: z.literal('success'), result: jobResult }).strict(),
@@ -45,11 +44,6 @@ async function authenticate(request: Request, env: IntegrationEnv) {
   let difference = 0;
   for (let i = 0; i < x.length; i++) difference |= x[i] ^ y[i];
   if (difference !== 0) throw new ApiError(401, 'Invalid runner credentials.');
-}
-
-export async function fitRunnerRoute(request: Request, env: IntegrationEnv, action: 'fit-claim' | 'fit-complete') {
-  await authenticate(request, env);
-  return action === 'fit-claim' ? claimJobFit(env.DB) : completeJobFit(request, env.DB);
 }
 
 export async function runnerRoute(request: Request, env: IntegrationEnv, action: 'claim' | 'complete'): Promise<Response> {

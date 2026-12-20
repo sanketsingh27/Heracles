@@ -9,6 +9,7 @@ export interface IntegrationEnv extends Env {
   GMAIL_READ_REFRESH_TOKEN?: string;
   GMAIL_FROM_EMAIL?: string;
   RUNNER_TOKEN?: string;
+  OPENAI_API_KEY?: string;
   OPERATOR_ORIGIN?: string;
   SHARE_ORIGIN?: string;
   ACCESS_TEAM_DOMAIN?: string;

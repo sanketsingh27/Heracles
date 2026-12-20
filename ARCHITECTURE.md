@@ -13,7 +13,7 @@ flowchart LR
     Reader[Recipient] --> Share[Revocable artifact route]
     Share --> D1
     Share --> R2
-    App <-->|Provider adapters| Vendors[Mindcase / Monid / Gmail]
+    App <-->|Provider adapters| Vendors[Mindcase / Monid / Gmail / OpenAI]
     Runner[VPS: isolated Codex runner] -->|Claim and complete jobs over HTTPS| App
 ```
 
@@ -58,7 +58,8 @@ Put the values in `.dev.vars` and restart Vite. Keep this file private. In produ
 | Work contact lookup | `MONID_API_KEY` |
 | Gmail drafts | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_FROM_EMAIL`, `GMAIL_DRAFT_REFRESH_TOKEN` |
 | Gmail thread metadata and follow-ups | `GMAIL_READ_REFRESH_TOKEN`, in addition to the Gmail draft settings |
-| Codex runner endpoints | `RUNNER_TOKEN`. Use the same high-entropy token on the runner and Worker. |
+| Job fit ranking | `OPENAI_API_KEY`. Use an OpenAI API key with billing enabled. |
+| Codex runner for proposals | `RUNNER_TOKEN`. Use the same high-entropy token on the runner and Worker. |
 
 ### Gmail consent
 
@@ -70,11 +71,13 @@ Put the values in `.dev.vars` and restart Vite. Keep this file private. In produ
 
 Google's compose scope grants send permission, but Heracles calls only the draft API. Check Gmail before retrying an uncertain draft write. Heracles creates follow-up drafts only when it can match the original sent message, no reply is present, and the recipient has not changed. Otherwise reconcile the thread in Gmail.
 
-### Codex runner
+### Rank open jobs
 
-Install the Codex CLI and a current Node.js release on the VPS. Run `node scripts/codex-runner.mjs` as a dedicated unprivileged OS user. Schedule it at your preferred interval. Each invocation claims at most one job, then exits.
+On the **Jobs** board, choose **Add résumé**, paste your résumé text, and save. When you load listings, Heracles displays the jobs first and ranks open listings in batches of up to 25. Open a job to see its fit assessment and reason. Ranking does not need the Codex runner.
 
-Set `HERACLES_ORIGIN`, `RUNNER_TOKEN`, and `CODEX_API_KEY` in the runner's private environment. `HERACLES_ORIGIN` must be the operator's HTTPS origin or an HTTP loopback origin for local use. To use an existing Codex login instead of an API key, authenticate as the runner user and point `CODEX_HOME` at its auth store. The runner can produce a proposal for review or rank open job listings. It cannot publish artifacts or send email.
+Heracles saves fit decisions in the private database. It reuses a decision when the résumé and the job details used for ranking still match. In a batch with new or changed jobs, Heracles sends only those jobs and the résumé text to OpenAI. If you replace the résumé, Heracles deletes its old decisions.
+
+Remove contact details before you save the résumé. Ranking stores no extra copy of the résumé text.
 
 ### Find Indian places in a job description
 
@@ -84,9 +87,11 @@ Open a job on the **Jobs** board. **Places in the job description** shows work l
 
 The Worker checks the saved description when you open the job. It uses a local catalog of Indian cities, states, union territories, and aliases. A plain “Remote” does not mean “Remote within India.” The detector does not cover every place or phrase, so an absent match does not mean the job is unavailable in that place. This check does not call an external service.
 
-To rank jobs locally, run `npm run db:migrate`. Set `RUNNER_TOKEN` in `.dev.vars` and restart Vite. On the **Jobs** board, search, open **Rank by fit**, and paste your résumé text. Submit up to 25 open listings at a time. In a second terminal, run `HERACLES_ORIGIN=http://127.0.0.1:5173 node --env-file=.dev.vars scripts/codex-runner.mjs`. Run the command again for each new batch, or schedule it.
+### Run proposal jobs with Codex
 
-The ranking sends résumé text and excerpts of the saved job descriptions to GPT. Remove contact details before you submit. Heracles clears the input from the run record when the runner completes or reports a failure. Expired input is cleared the next time the ranking API or the runner checks the queue.
+Install the Codex CLI and a current Node.js release on the VPS. Run `node scripts/codex-runner.mjs` as a dedicated unprivileged OS user. Schedule it at your preferred interval. Each invocation claims at most one proposal job, then exits. The runner cannot publish artifacts or send email.
+
+Set `HERACLES_ORIGIN`, `RUNNER_TOKEN`, and `CODEX_API_KEY` in the runner's private environment. `HERACLES_ORIGIN` must be the operator's HTTPS origin or an HTTP loopback origin for local use. To use an existing Codex login instead of an API key, authenticate as the runner user and point `CODEX_HOME` at its auth store.
 
 ### Cloudflare deployment
 

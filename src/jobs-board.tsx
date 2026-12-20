@@ -10,7 +10,7 @@ import { Radio, RadioGroup } from '@/components/base/radio/radio';
 import { Select, SelectItem } from '@/components/base/select/select';
 import { Spinner } from '@/components/base/spinner/spinner';
 import { Textarea } from '@/components/base/textarea/textarea';
-import { FIT_BATCH_SIZE, FIT_RESUME_LIMIT } from '../shared/job-fit';
+import { FIT_RESUME_LIMIT, resumeResponse, type FitResult, type SavedResume } from '../shared/job-fit';
 import {
   employmentTypes, JOB_COST_USD, jobListingDetail, jobRoleTitles, jobsPage, jobsSearchFilters, PAGE_SIZE,
   type JobListingDetail, type JobSearchFilters, type JobsPage,
@@ -128,7 +128,7 @@ function JobPlaces({ places }: { places: JobListingDetail['indiaPlaces'] }) {
   </section>;
 }
 
-function JobDetails({ row, onClose }: { row: Row; onClose: () => void }) {
+function JobDetails({ row, fit, onClose }: { row: Row; fit: FitResult | undefined; onClose: () => void }) {
   const [detail, setDetail] = useState<Detail>({ state: 'loading' });
 
   useEffect(() => {
@@ -163,6 +163,10 @@ function JobDetails({ row, onClose }: { row: Row; onClose: () => void }) {
           {detail.state === 'ready' && detail.listing.salary && <div><dt>Salary</dt><dd>{detail.listing.salary}</dd></div>}
         </dl>
         {detail.state === 'ready' && <JobPlaces places={detail.listing.indiaPlaces} />}
+        {fit && <section aria-labelledby="job-fit-heading">
+          <h3 id="job-fit-heading">Why this ranking</h3>
+          <p className="jobs-description"><strong>{fitLabels[fit.decision]}</strong> · {fit.reason}</p>
+        </section>}
         {detail.state === 'loading' && <p role="status" className="jobs-progress"><Spinner size="sm" aria-hidden />Loading job details…</p>}
         {detail.state === 'error' && <p role="alert" className="jobs-error">{detail.message}</p>}
         {detail.state === 'ready' && <section aria-labelledby="job-description-heading">
@@ -183,7 +187,13 @@ function JobDetails({ row, onClose }: { row: Row; onClose: () => void }) {
 }
 
 export function JobsBoard() {
-  const fit = useJobFit();
+  const [resume, setResume] = useState<SavedResume | null>(null);
+  const [resumeLoading, setResumeLoading] = useState(true);
+  const [resumeError, setResumeError] = useState('');
+  const [editingResume, setEditingResume] = useState(false);
+  const resumeButton = useRef<HTMLButtonElement>(null);
+  const [savingResume, setSavingResume] = useState(false);
+  const [resumeLoadAttempt, setResumeLoadAttempt] = useState(0);
   const [checkpoint, setCheckpoint] = useState(readCheckpoint);
   const [filters, setFilters] = useState(() => {
     const defaults = defaultFilters();
@@ -193,6 +203,8 @@ export function JobsBoard() {
   const [cityField, setCityField] = useState(emptyCity);
   const [source, setSource] = useState<Source>('api');
   const [results, setResults] = useState<Results | null>(null);
+  const activeIds = useMemo(() => results?.rows.filter(row => row.status === 'active').map(row => row.id) ?? [], [results]);
+  const fit = useJobFit(resume?.id ?? null, activeIds);
   const [selected, setSelected] = useState<Row | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<'page' | 'bulk' | null>(null);
@@ -202,6 +214,46 @@ export function JobsBoard() {
   const stopBulk = useRef(false);
 
   useEffect(() => () => currentRequest.current?.abort(), []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setResumeLoading(true);
+    setResumeError('');
+    readJson('/api/job-resume', resumeResponse, { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) setResume(data.resume); })
+      .catch(error => {
+        if (!controller.signal.aborted) setResumeError(error instanceof Error ? error.message : 'Could not load your résumé.');
+      })
+      .finally(() => { if (!controller.signal.aborted) setResumeLoading(false); });
+    return () => controller.abort();
+  }, [resumeLoadAttempt]);
+
+  function closeResumeEditor() {
+    setResumeError('');
+    setEditingResume(false);
+    resumeButton.current?.focus();
+  }
+
+  async function saveResume(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (savingResume) return;
+    setSavingResume(true);
+    setResumeError('');
+    try {
+      const data = await readJson('/api/job-resume', resumeResponse, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: new FormData(event.currentTarget).get('resume') }),
+      });
+      if (!data.resume) throw new Error('Could not save your résumé. Try again.');
+      if (data.resume.id !== resume?.id) fit.reset();
+      setResume(data.resume);
+      closeResumeEditor();
+    } catch (error) {
+      setResumeError(error instanceof Error ? error.message : 'Could not save your résumé. Try again.');
+    } finally {
+      setSavingResume(false);
+    }
+  }
 
   async function fetchPages(start: Results, pages: number, bulk = false) {
     if (currentRequest.current || start.nextPage === null) return;
@@ -280,19 +332,35 @@ export function JobsBoard() {
   const quoteCost = price(quotedPages * PAGE_SIZE * JOB_COST_USD);
   const searching = busy !== null;
   const rows = useMemo(() => results ? fitOrder(results.rows, fit.ranked) : [], [results, fit.ranked]);
-  const unranked = useMemo(() => {
-    const ids: string[] = [];
-    for (const row of results?.rows ?? []) {
-      if (row.status === 'active' && !fit.ranked.has(row.id)) ids.push(row.id);
-      if (ids.length === FIT_BATCH_SIZE) break;
-    }
-    return ids;
-  }, [results, fit.ranked]);
-  const ranking = fit.status.kind === 'queued' || fit.status.kind === 'running';
+  const ranking = fit.status.kind === 'running';
+  const rankedCount = activeIds.reduce((count, id) => count + Number(fit.ranked.has(id)), 0);
 
   return (
     <main className="workspace jobs-board" id="jobs">
-      <header className="workspace-title"><h1 className="text-title-1-semibold">Jobs</h1></header>
+      <header className="workspace-title">
+        <h1 className="text-title-1-semibold">Jobs</h1>
+        {resumeLoading ? <p className="jobs-progress" role="status"><Spinner size="sm" aria-hidden />Loading résumé…</p> :
+          resumeError && !editingResume ? <div className="jobs-actions">
+            <p className="jobs-error" role="alert">{resumeError}</p>
+            <Button variant="secondary" onClick={() => setResumeLoadAttempt(value => value + 1)}>Retry loading résumé</Button>
+          </div> : <Button ref={resumeButton} variant="secondary" aria-expanded={editingResume} aria-disabled={savingResume}
+            onClick={() => {
+              if (savingResume) return;
+              if (editingResume) closeResumeEditor();
+              else setEditingResume(true);
+            }}
+          >{resume ? 'Edit résumé' : 'Add résumé'}</Button>}
+      </header>
+      {editingResume && <form className="jobs-panel jobs-resume-form" aria-label="Résumé" onSubmit={saveResume}>
+        <Textarea name="resume" label="Résumé text" rows={4} autoFocus defaultValue={resume?.text ?? ''}
+          maxLength={FIT_RESUME_LIMIT} isReadOnly={savingResume} isRequired
+          hint="Heracles saves this résumé and sends it to OpenAI to rank open jobs. Remove contact details before saving." />
+        {resumeError && <p className="jobs-error" role="alert">{resumeError}</p>}
+        <div className="jobs-actions">
+          <Button type="submit" disabled={savingResume}>{savingResume ? 'Saving…' : 'Save résumé'}</Button>
+          <Button variant="secondary" disabled={savingResume} onClick={closeResumeEditor}>Cancel</Button>
+        </div>
+      </form>}
       <form className="jobs-panel jobs-filter-panel" onSubmit={submit}>
         <fieldset disabled={searching} className="jobs-controls">
           <legend className="sr-only">Source and job filters</legend>
@@ -391,26 +459,17 @@ export function JobsBoard() {
           <span className="jobs-empty-icon"><RiBriefcaseLine size={22} aria-hidden /></span>
           <p>No jobs match these filters.</p>
         </div>}
-        {(unranked.length > 0 || fit.ranked.size > 0) && <details className="jobs-fit">
-          <summary>Rank by fit{fit.ranked.size > 0 && ` · ${fit.ranked.size} ranked`}</summary>
-          <form className="jobs-fit-form" onSubmit={event => { event.preventDefault(); void fit.rank(unranked); }}>
-            <Textarea label="Résumé text" placeholder="Paste your experience, skills, and projects" rows={4}
-              value={fit.resume} onChange={fit.changeResume} maxLength={FIT_RESUME_LIMIT} isReadOnly={ranking} isRequired
-              hint="GPT uses this text to compare your experience with the open jobs shown. Remove contact details before submitting." />
-            <div className="jobs-actions">
-              <Button type="submit" disabled={ranking || searching || filtersChanged || !fit.resume.trim() || !unranked.length}>
-                {unranked.length ? `Rank ${unranked.length} open ${unranked.length === 1 ? 'job' : 'jobs'}` : 'All open jobs ranked'}
-              </Button>
-              {fit.ranked.size > 0 && <Button type="button" variant="secondary" disabled={ranking} onClick={fit.reset}>Clear rankings</Button>}
-              {filtersChanged && <p>Search to apply the current filters.</p>}
-            </div>
-            {ranking && <p className="jobs-progress" role="status"><Spinner size="sm" aria-hidden />
-              {fit.status.kind === 'queued' ? 'Waiting for the GPT runner…' : 'GPT is comparing jobs with your résumé…'}
-            </p>}
-            {fit.status.kind === 'failed' && <p className="jobs-error" role="alert">{fit.status.error}</p>}
-            {!ranking && fit.ranked.size > 0 && <p className="muted" role="status">Showing the strongest matches first.</p>}
-          </form>
-        </details>}
+        {resume && activeIds.length > 0 && <div className="jobs-ranking-status">
+          <p className="jobs-progress" role="status">
+            {ranking && <Spinner size="sm" aria-hidden />}
+            {rankedCount} of {activeIds.length} open {activeIds.length === 1 ? 'job' : 'jobs'} ranked
+            {ranking && ' · Ranking…'}
+          </p>
+          {fit.status.kind === 'failed' && <div className="jobs-actions">
+            <p className="jobs-error" role="alert">{fit.status.error}</p>
+            <Button variant="secondary" onClick={fit.retry}>Retry ranking</Button>
+          </div>}
+        </div>}
         {rows.length > 0 && <ul className="jobs-list">
           {rows.map(row => {
             const match = row.status === 'active' ? fit.ranked.get(row.id) : undefined;
@@ -445,7 +504,7 @@ export function JobsBoard() {
           </div>
         </footer>}
       </section>}
-      {selected && <JobDetails key={selected.id} row={selected} onClose={() => setSelected(null)} />}
+      {selected && <JobDetails key={selected.id} row={selected} fit={fit.ranked.get(selected.id)} onClose={() => setSelected(null)} />}
     </main>
   );
 }

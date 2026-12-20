@@ -151,20 +151,16 @@
   @apply text-headline-semibold;
 }
 
-.jobs-fit {
+.jobs-ranking-status {
   border-block-start: 1px solid var(--color-separator-border);
   padding: 12px 20px;
 }
 
-.jobs-fit > summary {
-  @apply cursor-pointer text-body-semibold text-text-primary;
-}
-
-.jobs-fit-form {
+.jobs-resume-form {
   display: grid;
   gap: 12px;
   max-inline-size: 70ch;
-  padding-block: 12px 4px;
+  padding: 16px 20px;
 }
 
 .jobs-fit-reason {
