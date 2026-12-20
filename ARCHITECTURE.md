@@ -34,7 +34,9 @@ Signatures below describe contracts, not interfaces to scaffold before they have
 | Research → model runner | `claimJob() → LeasedJob`; `completeJob(lease, result)` | Research returns facts with evidence IDs, hypotheses, and a fit decision. Missing evidence or invalid output cannot advance a case. |
 | Contacts → outreach | `findContact(company, role) → VerifiedWorkContact or NoMatch` | Look up only qualified companies. Record employer match, role, verification source, and date. Never guess an email. |
 | Artifacts → review | `createRevision(case, content) → ArtifactRevision`; `publishRevision(id) → ShareLink` | The operator approves new builds and publishing. A share link resolves only to the approved revision. A PDF attachment uses that same revision. |
-| Mailbox → outreach | `saveDraft(message) → MailboxDraftRef`; `readLinkedThread(ref) → ThreadSnapshot` | The app can save and read drafts and threads as needed. There is no app send operation. |
+| Company-case mailbox → outreach | `saveDraft(message) → MailboxDraftRef`; `readLinkedThread(ref) → ThreadSnapshot` | Heracles creates company-case drafts. The operator sends them in Gmail. |
+| Jobs → job outreach | `prepareOutreach`, then `outreachRoute` for review and approval | One record per saved listing. Only a current strong fit can prepare or approve. The operator confirms the employer domain. |
+| Cron → Gmail | `dispatchJobOutreach` claims a due approval in D1, then invokes Gmail `users.messages.send` | Claim, edit, and cancellation compete on the same row. Only a valid Gmail message ID marks the item Sent. An uncertain attempt never retries. |
 
 D1 owns `Company`, `FundingRound`, and `Case`. A company has at most one case in this workflow. A later round can update evidence, but it cannot reset the case's decisions. Evidence, verified contacts, artifact revisions, and Gmail references belong to their case. Keep artifact approval and mailbox state separate: the draft can exist before the operator sends it, and the artifact can be revoked without changing mail history.
 
@@ -58,6 +60,8 @@ Put the values in `.dev.vars` and restart Vite. Keep this file private. In produ
 | Work contact lookup | `MONID_API_KEY` |
 | Gmail drafts | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_FROM_EMAIL`, `GMAIL_DRAFT_REFRESH_TOKEN` |
 | Gmail thread metadata and follow-ups | `GMAIL_READ_REFRESH_TOKEN`, in addition to the Gmail draft settings |
+| Job outreach contact lookup | `MONID_API_KEY` and `JOB_OUTREACH_LOOKUP_ENABLED=1`. Review Monid terms and retention before enabling. |
+| Job outreach scheduling and dispatch | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_FROM_EMAIL`, and `GMAIL_SEND_REFRESH_TOKEN`. Set `JOB_OUTREACH_DISPATCH_ENABLED=1` only for the controlled pilot or after the pilot passes. |
 | Job fit ranking | `OPENAI_API_KEY`. Use an OpenAI API key with billing enabled. |
 | Codex runner for proposals | `RUNNER_TOKEN`. Use the same high-entropy token on the runner and Worker. |
 
@@ -69,7 +73,7 @@ Put the values in `.dev.vars` and restart Vite. Keep this file private. In produ
 4. Repeat with only `https://www.googleapis.com/auth/gmail.metadata`. Store the refresh token as `GMAIL_READ_REFRESH_TOKEN`. Use the same mailbox for both.
 5. Set `GMAIL_FROM_EMAIL` to that mailbox. External Google apps in Testing may issue refresh tokens that expire after seven days. Check the OAuth publishing and verification requirements before production use.
 
-Google's compose scope grants send permission, but Heracles calls only the draft API. Check Gmail before retrying an uncertain draft write. Heracles creates follow-up drafts only when it can match the original sent message, no reply is present, and the recipient has not changed. Otherwise reconcile the thread in Gmail.
+For company cases, Heracles calls only the draft API, even though the compose scope grants send permission. Check Gmail before retrying an uncertain draft write. Heracles creates follow-up drafts only when it can match the original sent message, no reply is present, and the recipient has not changed. Otherwise reconcile the thread in Gmail.
 
 ### Rank open jobs
 
@@ -78,6 +82,16 @@ On the **Jobs** board, choose **Add résumé**, paste your résumé text, and sa
 Heracles saves fit decisions in the private database. It reuses a decision when the résumé and the job details used for ranking still match. In a batch with new or changed jobs, Heracles sends only those jobs and the résumé text to OpenAI. If you replace the résumé, Heracles deletes its old decisions.
 
 Remove contact details before you save the résumé. Ranking stores no extra copy of the résumé text.
+
+### Schedule a job outreach email
+
+Open a strong-fit job, choose **Prepare outreach**, and confirm the official employer domain. Heracles uses only Monid's free lookup endpoints. Review the verified work contact in **Outreach**. The Apply link remains separate. If draft generation is unavailable, write the message yourself.
+
+Create a separate OAuth grant for the account in `GMAIL_FROM_EMAIL`. Request only `https://www.googleapis.com/auth/gmail.send` with offline access and store the refresh token as `GMAIL_SEND_REFRESH_TOKEN`. Do not reuse a company-case draft or read token. Verify the sender account with the controlled Gmail pilot before enabling production dispatch.
+
+Choose a future local time and time zone, then review the exact sender, recipient, subject, body, and time before you approve. An edit removes the active approval. Cancel before the Worker claims the message. The once-a-minute trigger does not send early. It blocks approvals more than 15 minutes overdue. If Gmail acceptance is uncertain, check Gmail Sent. Heracles will not submit the message again.
+
+Run `node --test tests/job-outreach.test.mjs` to verify the Worker with isolated D1 and provider fixtures. Follow the [Outreach pilot checklist](tickets/job-outreach-tickets.md#controlled-pilot) before enabling real contact lookup or dispatch.
 
 ### Find Indian places in a job description
 

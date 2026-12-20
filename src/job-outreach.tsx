@@ -22,8 +22,6 @@ function offsetLabel(minutes: number) {
 function scheduleLabel(schedule: OutreachSchedule) {
   return `${schedule.date} ${schedule.time} ${schedule.zone} (${offsetLabel(schedule.offsetMinutes)})`;
 }
-
-
 function outcomeTime(item: OutreachItem) {
   if (item.status !== 'sent' && item.status !== 'confirmed') return null;
   const instant = item.status === 'sent' ? item.sentAt : item.confirmedAt;
@@ -33,12 +31,6 @@ function outcomeTime(item: OutreachItem) {
 function safeLink(value: string | null) {
   const url = value ? URL.parse(value) : null;
   return url && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : null;
-}
-
-function hashSelection() {
-  const match = /^#outreach\/(.+)$/.exec(window.location.hash);
-  if (!match) return null;
-  try { return decodeURIComponent(match[1]); } catch { return null; }
 }
 
 function Review({ item, sender, items, busy, onMutation }: {
@@ -64,7 +56,7 @@ function Review({ item, sender, items, busy, onMutation }: {
 
   function approve() {
     if (dirty) { setValidation('Save your draft before approving it.'); return; }
-    if (!sender) { setValidation('A send-only Gmail account is not configured.'); return; }
+    if (!sender) { setValidation('Connect the send-only Gmail account, then close this review and refresh statuses.'); return; }
     if (!subject.trim() || !body.trim()) { setValidation('Enter a subject and message before approval.'); return; }
     if (!schedule) { setValidation(candidates.length > 1 ? 'Choose an offset for this repeated local time.' : 'Enter a valid date, time, and IANA time zone. This local time may not exist.'); return; }
     if (schedule.sendAt <= Date.now()) { setValidation('Choose a future send time.'); return; }
@@ -100,13 +92,13 @@ function Review({ item, sender, items, busy, onMutation }: {
         <label className="jobs-native-field">Subject<input className="jobs-native-input outreach-input" value={subject} maxLength={200} onChange={event => setSubject(event.target.value)} /></label>
         <label className="jobs-native-field">Body<textarea className="jobs-native-input outreach-input" rows={9} maxLength={12000} value={body} onChange={event => setBody(event.target.value)} /></label>
         <div className="jobs-actions">
-          <Button isDisabled={busy} onPress={() => { setValidation(''); void onMutation('edit', { revision: item.revision, subject, body }, 'Draft saved.'); }}>Save draft</Button>
-          <Button variant="secondary" isDisabled={busy} onPress={() => { setSubject(item.subject); setBody(item.body); setEditing(false); setValidation(''); }}>Discard changes</Button>
+          <Button disabled={busy} onClick={() => { setValidation(''); void onMutation('edit', { revision: item.revision, subject, body }, 'Draft saved.'); }}>Save draft</Button>
+          <Button variant="secondary" disabled={busy} onClick={() => { setSubject(item.subject); setBody(item.body); setEditing(false); setValidation(''); }}>Discard changes</Button>
         </div>
       </> : <>
         <p><strong>Subject:</strong> {item.subject || 'No subject'}</p>
         <p className="outreach-body">{item.body || 'No message'}</p>
-        {['draft', 'scheduled', 'blocked', 'cancelled'].includes(item.status) && <Button isDisabled={busy} onPress={() => setEditing(true)}>{item.status === 'scheduled' ? 'Reopen and edit' : item.status === 'draft' ? 'Edit draft' : 'Reopen as draft'}</Button>}
+        {['draft', 'scheduled', 'blocked', 'cancelled'].includes(item.status) && <Button disabled={busy} onClick={() => setEditing(true)}>{item.status === 'scheduled' ? 'Reopen and edit' : item.status === 'draft' ? 'Edit draft' : 'Reopen as draft'}</Button>}
         {item.status === 'scheduled' && <p>Saving an edit removes the current approval.</p>}
       </>}
     </section>
@@ -118,33 +110,48 @@ function Review({ item, sender, items, busy, onMutation }: {
       {candidates.length > 1 && <fieldset><legend>This time occurs twice. Choose an offset.</legend>{candidates.map(candidate => <label className="outreach-radio" key={candidate.offsetMinutes}><input type="radio" name="outreach-offset" checked={offset === candidate.offsetMinutes} onChange={() => setOffset(candidate.offsetMinutes)} />{offsetLabel(candidate.offsetMinutes)}</label>)}</fieldset>}
       <div className="outreach-preview"><h3>Approval preview</h3><p><strong>From:</strong> {sender ?? 'Not configured'}</p><p><strong>To:</strong> {item.contact.email}</p><p><strong>Subject:</strong> {item.subject || 'No subject'}</p><p className="outreach-body">{item.body || 'No message'}</p><p><strong>Send time:</strong> {schedule ? scheduleLabel(schedule) : 'Choose a valid time and offset'}</p></div>
       <p className="jobs-error" role="alert">{validation}</p>
-      <div className="jobs-actions"><Button isDisabled={busy} onPress={approve}>Approve and schedule</Button><Button variant="secondary" isDisabled={busy} onPress={() => void onMutation('discard', { revision: item.revision }, 'Draft discarded.')}>Discard draft</Button></div>
+      <div className="jobs-actions">
+        <Button disabled={busy} onClick={approve}>Approve and schedule</Button>
+        <Button variant="secondary" disabled={busy} onClick={() => void onMutation('discard', { revision: item.revision }, 'Draft discarded.')}>Discard draft</Button>
+      </div>
     </section>}
-    {item.status === 'scheduled' && <Button variant="secondary" isDisabled={busy} onPress={() => void onMutation('cancel', { revision: item.revision }, 'Schedule updated.')}>Cancel schedule</Button>}
+    {item.status === 'scheduled' && <Button variant="secondary" disabled={busy} onClick={() => void onMutation('cancel', { revision: item.revision }, 'Schedule cancelled.')}>Cancel schedule</Button>}
     {item.status === 'sending' && <p>This message is being sent and cannot be edited or cancelled.</p>}
-    {item.status === 'needs_review' && <section className="outreach-message"><h3>Check Gmail Sent</h3><p>The send outcome is uncertain. Check Gmail Sent before recording confirmation. Do not resend this message.</p><a href="https://mail.google.com/mail/u/0/#sent" target="_blank" rel="noopener noreferrer">Open Gmail Sent (opens in a new tab)</a><label className="outreach-radio"><input type="checkbox" checked={confirmedInGmail} onChange={event => setConfirmedInGmail(event.target.checked)} />I checked Gmail Sent and confirmed this message was sent.</label><Button isDisabled={busy || !confirmedInGmail} onPress={() => void onMutation('confirm-sent', { revision: item.revision }, 'Manual confirmation recorded.')}>Confirm sent manually</Button></section>}
+    {item.status === 'needs_review' && <section className="outreach-message">
+      <h3>Check Gmail Sent</h3>
+      <p>The send outcome is uncertain. Check Gmail Sent before recording confirmation. Do not resend this message.</p>
+      <a href="https://mail.google.com/mail/u/0/#sent" target="_blank" rel="noopener noreferrer">Open Gmail Sent (opens in a new tab)</a>
+      <label className="outreach-radio">
+        <input type="checkbox" checked={confirmedInGmail} onChange={event => setConfirmedInGmail(event.target.checked)} />
+        I checked Gmail Sent and confirmed this message was sent.
+      </label>
+      <Button disabled={busy || !confirmedInGmail} onClick={() => void onMutation('confirm-sent', { revision: item.revision }, 'Manual confirmation recorded.')}>Confirm sent manually</Button>
+    </section>}
   </>;
 }
 
 export function OutreachBoard({ selectedListingId }: { selectedListingId: string | null }) {
   const [data, setData] = useState<z.infer<typeof outreachList> | null>(null);
-  const [selected, setSelected] = useState<string | null>(selectedListingId);
+  const hadSelection = useRef(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
+  const reviewHeading = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => { setSelected(selectedListingId); }, [selectedListingId]);
   useEffect(() => {
-    const onHash = () => {
-      const next = hashSelection();
-      if (selected && !next) window.setTimeout(() => (trigger.current?.isConnected ? trigger.current : heading.current)?.focus(), 0);
-      setSelected(next);
-    };
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
-  }, [selected]);
+    if (!selectedListingId) {
+      if (hadSelection.current) {
+        const target = trigger.current?.isConnected ? trigger.current : heading.current;
+        const frame = requestAnimationFrame(() => target?.focus());
+        hadSelection.current = false;
+        return () => cancelAnimationFrame(frame);
+      }
+      heading.current?.focus();
+    }
+    hadSelection.current = Boolean(selectedListingId);
+  }, [selectedListingId]);
 
   async function refresh() {
     setBusy(true); setError(''); setStatus('Refreshing outreach…');
@@ -154,34 +161,64 @@ export function OutreachBoard({ selectedListingId }: { selectedListingId: string
   }
   useEffect(() => { void refresh(); }, []);
 
-  function close() {
-    setSelected(null);
-    if (window.location.hash.startsWith('#outreach/')) window.location.hash = 'outreach';
-    window.setTimeout(() => (trigger.current?.isConnected ? trigger.current : heading.current)?.focus(), 0);
-  }
-  const item = data?.items.find(row => row.listingId === selected);
+  const item = data?.items.find(row => row.listingId === selectedListingId);
   async function mutate(action: string, body: unknown, message: string) {
     if (!item) return;
+    reviewHeading.current?.focus();
     setBusy(true); setError(''); setStatus('Saving outreach…');
     try {
       const result = await postJson(`/api/job-outreach/${encodeURIComponent(item.listingId)}/${action}`, action === 'discard' ? outreachItem.nullable() : outreachItem, body);
       setData(current => current && { ...current, items: result ? current.items.map(row => row.listingId === item.listingId ? result : row) : current.items.filter(row => row.listingId !== item.listingId) });
-      setStatus(result?.status === 'sending' && action === 'cancel' ? 'Already sending; cancellation did not take effect.' : message);
-      if (!result) close();
+      setStatus(action === 'cancel' && result?.status !== 'cancelled' ? 'Cancellation did not take effect. Check the current status.' : message);
+      if (!result) window.location.hash = 'outreach';
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not update outreach.'); setStatus(''); }
     finally { setBusy(false); }
   }
   const groups = new Map<string, OutreachItem[]>();
-  for (const row of data?.items ?? []) groups.set(row.domain, [...(groups.get(row.domain) ?? []), row]);
-  const earliest = (rows: OutreachItem[]) => Math.min(...rows.filter(row => row.status === 'scheduled').map(row => row.approval.schedule.sendAt), Infinity);
+  for (const row of data?.items ?? []) {
+    const group = groups.get(row.domain);
+    if (group) group.push(row);
+    else groups.set(row.domain, [row]);
+  }
+  const earliest = (rows: OutreachItem[]) => rows.reduce((time, row) =>
+    row.status === 'scheduled' ? Math.min(time, row.approval.schedule.sendAt) : time, Infinity);
   const sortedGroups = [...groups.entries()].sort((a, b) => earliest(a[1]) - earliest(b[1]) || a[1][0].company.localeCompare(b[1][0].company) || a[0].localeCompare(b[0]));
 
-  return <div className="jobs-board outreach-board">
-    <div className="jobs-results-header"><h2 tabIndex={-1} ref={heading}>Outreach</h2><Button variant="secondary" isDisabled={busy} onPress={() => void refresh()}>Refresh statuses</Button></div>
+  return <main className="workspace jobs-board outreach-board" id="outreach">
+    <header className="workspace-title">
+      <h1 className="text-title-1-semibold" tabIndex={-1} ref={heading}>Outreach</h1>
+      <Button variant="secondary" disabled={busy} onClick={() => void refresh()}>Refresh statuses</Button>
+    </header>
     <p role="status" aria-live="polite">{item ? '' : status}</p><p role="alert" className="jobs-error">{item ? '' : error}</p>
     {data && data.items.length === 0 && <div className="jobs-panel jobs-empty"><p>No outreach yet.</p><a href="#jobs">Go to Jobs</a></div>}
-    {selected && data && !item && <p>No outreach record found for this job. <a href="#outreach" onClick={close}>Return to Outreach</a></p>}
-    {sortedGroups.map(([domain, rows]) => <section className="jobs-panel" key={domain}><div className="jobs-results-header"><h3>{rows[0].company}</h3><span>{domain}</span></div><ul className="jobs-list">{rows.sort((a, b) => (a.status === 'scheduled' ? a.approval.schedule.sendAt : Infinity) - (b.status === 'scheduled' ? b.approval.schedule.sendAt : Infinity) || a.jobTitle.localeCompare(b.jobTitle)).map(row => <li key={row.listingId}><button className="jobs-result outreach-result" type="button" onClick={event => { trigger.current = event.currentTarget; setSelected(row.listingId); window.location.hash = `outreach/${encodeURIComponent(row.listingId)}`; }}><span className="jobs-result-primary"><span className="jobs-title">{row.jobTitle}</span><span>{row.contact.email}</span></span><span>{labels[row.status]}</span>{row.approval && ['scheduled', 'sent', 'confirmed'].includes(row.status) && <span>{outcomeTime(row) ?? scheduleLabel(row.approval.schedule)}</span>}</button></li>)}</ul></section>)}
-    {item && <Drawer isOpen placement="end" size="lg" isDismissable={false} onOpenChange={open => { if (!open) close(); }}><DrawerHeader title={<span className="text-title-2-semibold wrap-anywhere">{item.jobTitle}</span>} description={item.company} closeLabel="Close outreach review" className="jobs-drawer-header" /><DrawerBody className="jobs-drawer-body outreach-drawer"><p role="status" aria-live="polite">{status}</p><p role="alert" className="jobs-error">{error}</p><Review key={`${item.listingId}:${item.revision}`} item={item} sender={data?.sender ?? null} items={data?.items ?? []} busy={busy} onMutation={mutate} /></DrawerBody></Drawer>}
-  </div>;
+    {selectedListingId && data && !item && <p>No outreach record found for this job. <a href="#outreach">Return to Outreach</a></p>}
+    {sortedGroups.map(([domain, rows]) => <section className="jobs-panel" key={domain}>
+      <div className="jobs-results-header"><h2>{rows[0].company}</h2><span>{domain}</span></div>
+      <ul className="jobs-list">
+        {rows.sort((a, b) => (a.status === 'scheduled' ? a.approval.schedule.sendAt : Infinity) -
+          (b.status === 'scheduled' ? b.approval.schedule.sendAt : Infinity) || a.jobTitle.localeCompare(b.jobTitle)).map(row =>
+          <li key={row.listingId}>
+            <button className="jobs-result outreach-result" type="button" aria-haspopup="dialog" onClick={event => {
+              trigger.current = event.currentTarget;
+              window.location.hash = `outreach/${encodeURIComponent(row.listingId)}`;
+            }}>
+              <span className="jobs-result-primary"><span className="jobs-title">{row.jobTitle}</span><span>{row.contact.email}</span></span>
+              <span>{labels[row.status]}</span>
+              {row.approval && ['scheduled', 'sent', 'confirmed'].includes(row.status) &&
+                <span>{outcomeTime(row) ?? scheduleLabel(row.approval.schedule)}</span>}
+            </button>
+          </li>)}
+      </ul>
+    </section>)}
+    {item && <Drawer isOpen placement="end" size="lg" onOpenChange={open => { if (!open) window.location.hash = 'outreach'; }}>
+      <DrawerHeader title={<span ref={reviewHeading} tabIndex={-1} className="text-title-2-semibold wrap-anywhere">{item.jobTitle}</span>}
+        description={item.company} closeLabel="Close outreach review" className="jobs-drawer-header" />
+      <DrawerBody className="jobs-drawer-body outreach-drawer">
+        <p role="status">{status}</p>
+        <p role="alert" className="jobs-error">{error}</p>
+        <Review key={`${item.listingId}:${item.revision}`} item={item} sender={data?.sender ?? null}
+          items={data?.items ?? []} busy={busy} onMutation={mutate} />
+      </DrawerBody>
+    </Drawer>}
+  </main>;
 }

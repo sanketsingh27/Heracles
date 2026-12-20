@@ -20,7 +20,7 @@ Land OUT-A first. After that, OUT-B, OUT-C, OUT-D, and OUT-E can all start again
 - `OutreachBoard({ selectedListingId }: { selectedListingId: string | null })` reads `GET /api/job-outreach`, then opens the selected record if present. Access the board at `#outreach` or `#outreach/<encoded listing id>`. Closing the drawer returns focus to the record's button or the board heading if the button no longer exists.
 - Jobs calls `POST /api/job-outreach` with `{ listingId, domain? }` only after **Prepare outreach**. If the Worker returns `domain_required`, ask the operator to confirm the official employer domain. Do not derive it from the Apply URL. On `ready`, open the record in Outreach. On `unavailable`, show the reason and keep Apply available.
 - `GET /api/job-outreach` returns `{ sender, items }`. `sender` is the configured send-only account or `null`. Items carry the verified employer domain, job, contact, draft, and state. Show all scheduled and API-confirmed or operator-confirmed sent records to the same address, across company groups, before approval.
-- `POST /api/job-outreach/:listingId/edit` saves subject and body with the current row revision. Editing a scheduled item removes its approval. Editing a cancelled or blocked item reopens it as a draft.
+- `POST /api/job-outreach/:listingId/edit` saves subject and body with the current row revision. A new UUID prevents stale requests from affecting a discarded and recreated draft. Editing a scheduled item removes its approval. Editing a cancelled or blocked item reopens it as a draft.
 - `POST /api/job-outreach/:listingId/approve` requires the revision, exact sender, recipient, subject, body, and resolved schedule. Repeat the same approval to get the existing schedule. Approval cannot change a saved draft.
 - `POST /api/job-outreach/:listingId/cancel`, `/discard`, and `/confirm-sent` take `{ revision }`. Discard returns `null`. Other mutations return the current item, including `sending` if cancellation loses the claim. Manual confirmation only changes `needs_review` and records a different state from Gmail API acceptance.
 - Request and response schemas are in `shared/job-outreach.ts`. `outreachTimes({ date, time, zone })` in `shared/job-outreach-time.ts` returns the valid UTC candidates, with offsets in minutes east of UTC. Both the review and the Worker resolve the wall time. The Worker checks the exact candidate and future time.
@@ -34,3 +34,11 @@ Land OUT-A first. After that, OUT-B, OUT-C, OUT-D, and OUT-E can all start again
 - `dispatchJobOutreach(env, now = Date.now())` runs each minute only when `JOB_OUTREACH_DISPATCH_ENABLED=1`. It checks due time, the 15-minute window, approval revision, current fit and approved sender, then claims by conditional update. Reject stale or missing eligibility before submitting. Turn stale claims into `needs_review`. Never move an uncertain claim back to `scheduled`.
 
 A single per-listing row keeps the claim, cancellation, and edit race in one D1 predicate. Separate job and schedule tables would still need that predicate and would add a second source of state. Keep group identity and recipient history as read views, not mutable records shared between jobs.
+
+## Controlled pilot
+
+1. Review Monid's terms and retention rules before enabling live contact lookup. Check the free quota and verify that a test posting produces a relevant work contact. Do not record personal data or raw provider responses in the pilot results.
+2. Use a dedicated Gmail sender and a recipient you control. Configure `GMAIL_SEND_REFRESH_TOKEN` for the `gmail.send` scope only. In the pilot environment, enable `JOB_OUTREACH_DISPATCH_ENABLED=1`.
+3. Schedule one known message and cancel a second. Run the scheduler before the due time. Verify neither message was submitted.
+4. Let the approved time pass. Match the sender, recipient, subject, and body in Gmail Sent to the approval in Heracles. Verify that the cancelled message does not arrive and that a repeat scheduler run does not send again.
+5. Record verified-contact yield, time to a reviewable draft, and send delay. Leave production flags off until the operator confirms the pilot.

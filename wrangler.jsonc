@@ -6,6 +6,7 @@
   "compatibility_flags": ["fetch_redirect_error"],
   "workers_dev": false,
   "preview_urls": false,
+  "triggers": { "crons": ["* * * * *"] },
   "assets": {
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",

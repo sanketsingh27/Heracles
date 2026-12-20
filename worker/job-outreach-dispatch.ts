@@ -1,12 +1,11 @@
 import { outreachApproval } from '../shared/job-outreach';
-import { outreachTimes } from '../shared/job-outreach-time';
 import type { IntegrationEnv } from './env';
 import { authorizeOutreachSender, outreachSender, sendOutreachMessage } from './gmail';
 import { currentOutreachFit, outreachFitGuard } from './job-fit';
 
 type ScheduledRow = {
   listing_id: string;
-  revision: number;
+  revision: string;
   recipient: string;
   subject: string;
   body: string;
@@ -42,8 +41,7 @@ export async function dispatchJobOutreach(env: IntegrationEnv, now?: number): Pr
     const parsed = outreachApproval.safeParse(value);
     if (!parsed.success || parsed.data.revision !== row.revision || parsed.data.recipient !== row.recipient ||
       parsed.data.subject !== row.subject || parsed.data.body !== row.body || !parsed.data.subject.trim() || !parsed.data.body.trim() ||
-      parsed.data.schedule.sendAt !== row.send_at || !outreachTimes(parsed.data.schedule).some(candidate =>
-        candidate.sendAt === row.send_at && candidate.offsetMinutes === parsed.data.schedule.offsetMinutes)) {
+      parsed.data.schedule.sendAt !== row.send_at) {
       await block('The saved approval is invalid or no longer matches the draft. Review and approve again.');
       continue;
     }
@@ -57,16 +55,16 @@ export async function dispatchJobOutreach(env: IntegrationEnv, now?: number): Pr
       await block('The approved sender has changed. Reconnect the send-only account and approve again.');
       continue;
     }
+    const fit = await currentOutreachFit(db, row.listing_id);
+    if (!fit || fit.resumeId !== row.fit_resume_id || fit.inputDigest !== row.fit_input_digest) {
+      await block('The listing or strong-fit decision is no longer current. Review the job before approving again.');
+      continue;
+    }
     let token: string;
     try {
       token = await authorizeOutreachSender(env, approval.sender);
     } catch {
       await block('Reconnect the Gmail send-only account, then review and approve the message again.');
-      continue;
-    }
-    const fit = await currentOutreachFit(db, row.listing_id);
-    if (!fit || fit.resumeId !== row.fit_resume_id || fit.inputDigest !== row.fit_input_digest) {
-      await block('The listing or strong-fit decision is no longer current. Review the job before approving again.');
       continue;
     }
     const claimAt = clock();

@@ -8,6 +8,8 @@ import { ApiError, json, readBody, requireSetting } from './http';
 import { rankJobFit, readJobResume, saveJobResume } from './job-fit';
 import { jobRoute, runnerRoute } from './jobs';
 import { jobListingRoute, jobListingsSearchRoute, savedJobCitiesRoute } from './job-listings';
+import { outreachRoute } from './job-outreach';
+import { dispatchJobOutreach } from './job-outreach-dispatch';
 import { syncFunding } from './mindcase';
 import { contactRoute } from './monid';
 
@@ -41,6 +43,7 @@ async function route(request: Request, env: IntegrationEnv) {
   if (pathname === '/api/job-resume' && method === 'GET') return readJobResume(env.DB);
   if (pathname === '/api/job-resume' && method === 'PUT') return saveJobResume(request, env.DB);
   if (pathname === '/api/job-fit' && method === 'POST') return rankJobFit(request, env);
+  if (pathname === '/api/job-outreach' || pathname.startsWith('/api/job-outreach/')) return outreachRoute(request, env, pathname);
   const listingMatch = /^\/api\/job-listings\/([^/]+)$/.exec(pathname);
   if (listingMatch && method === 'GET') return jobListingRoute(listingMatch[1], env.DB);
   if (pathname === '/api/funding/sync' && method === 'POST') {
@@ -92,5 +95,8 @@ export default {
       console.error('Heracles request failed:', error instanceof Error ? error.name : typeof error);
       return json({ error: 'Heracles could not complete this request.' }, 500);
     }
+  },
+  async scheduled(_controller, env) {
+    await dispatchJobOutreach(env);
   },
 } satisfies ExportedHandler<IntegrationEnv>;

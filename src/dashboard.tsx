@@ -1,4 +1,4 @@
-import { RiArrowRightSLine, RiBriefcaseLine, RiBuilding2Line, RiCloudLine, RiDownloadCloud2Line, RiExternalLinkLine, RiFileList2Line, RiFileCopyLine, RiMenuFoldLine, RiMenuUnfoldLine, RiUpload2Line } from '@remixicon/react';
+import { RiArrowRightSLine, RiBriefcaseLine, RiBuilding2Line, RiCloudLine, RiDownloadCloud2Line, RiExternalLinkLine, RiFileList2Line, RiFileCopyLine, RiMailSendLine, RiMenuFoldLine, RiMenuUnfoldLine, RiUpload2Line } from '@remixicon/react';
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { Accordion, AccordionItem } from '@/components/base/accordion/accordion';
@@ -13,6 +13,7 @@ import { caseList, importReceipt, maxImportBytes, type CaseSummary } from '../sh
 import { fundingSyncReceipt } from '../shared/workspace';
 import { readJson } from './api';
 import { CaseTools } from './case-tools';
+import { OutreachBoard } from './job-outreach';
 import { JobsBoard } from './jobs-board';
 
 const dateFormat = new Intl.DateTimeFormat('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -27,6 +28,21 @@ const emptyFilters = { stage: '', sector: '', roundMonth: '' };
 
 type Queue = { state: 'loading' } | { state: 'ready'; cases: CaseSummary[]; refreshedCompanyIds: Set<string> } | { state: 'error'; message: string };
 type ImportState = { state: 'idle' } | { state: 'busy'; source: 'mindcase' | 'file' } | { state: 'ok' | 'error'; message: string };
+
+function readSection() {
+  const hash = window.location.hash;
+  if (hash === '#jobs') return { kind: 'jobs' } as const;
+  if (hash === '#outreach' || hash.startsWith('#outreach/')) {
+    let listingId: string | null;
+    try {
+      listingId = decodeURIComponent(hash.slice('#outreach/'.length)) || null;
+    } catch {
+      listingId = null;
+    }
+    return { kind: 'outreach', listingId } as const;
+  }
+  return { kind: 'queue' } as const;
+}
 
 function formatMonth(value: string) {
   return dateFormat.format(new Date(`${value}-01T00:00:00Z`));
@@ -106,7 +122,7 @@ function CaseDetails({ item, refreshed }: { item: CaseSummary | undefined; refre
 }
 
 export function Dashboard() {
-  const [jobsActive, setJobsActive] = useState(() => typeof window !== 'undefined' && window.location.hash === '#jobs');
+  const [section, setSection] = useState(readSection);
   const [queue, setQueue] = useState<Queue>({ state: 'loading' });
   const [importState, setImportState] = useState<ImportState>({ state: 'idle' });
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -119,10 +135,15 @@ export function Dashboard() {
   const detailsPanel = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    const updateSection = () => setJobsActive(window.location.hash === '#jobs');
+    const updateSection = () => setSection(readSection());
     window.addEventListener('hashchange', updateSection);
     return () => window.removeEventListener('hashchange', updateSection);
   }, []);
+
+  useEffect(() => {
+    const title = section.kind === 'jobs' ? 'Jobs' : section.kind === 'outreach' ? 'Outreach' : 'Startup review';
+    document.title = `Heracles — ${title}`;
+  }, [section.kind]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -193,13 +214,14 @@ export function Dashboard() {
         </div>
         <div className="rail-content" id="workspace-navigation" hidden={!sidebarOpen}>
           <nav aria-label="Main navigation">
-            <a className="text-body-medium" href="#queue" aria-current={!jobsActive ? 'page' : undefined}><RiFileList2Line size={18} aria-hidden="true" /> Startup review</a>
-            <a className="text-body-medium" href="#jobs" aria-current={jobsActive ? 'page' : undefined}><RiBriefcaseLine size={18} aria-hidden="true" /> Jobs</a>
+            <a className="text-body-medium" href="#queue" aria-current={section.kind === 'queue' ? 'page' : undefined}><RiFileList2Line size={18} aria-hidden="true" /> Startup review</a>
+            <a className="text-body-medium" href="#jobs" aria-current={section.kind === 'jobs' ? 'page' : undefined}><RiBriefcaseLine size={18} aria-hidden="true" /> Jobs</a>
+            <a className="text-body-medium" href="#outreach" aria-current={section.kind === 'outreach' ? 'page' : undefined}><RiMailSendLine size={18} aria-hidden="true" /> Outreach</a>
           </nav>
-          <div className="local-mode"><span className="local-mode-icon"><RiCloudLine size={17} aria-hidden="true" /></span><div className="text-body-2-medium">Private workspace<small className="text-caption-1-regular muted">{jobsActive ? 'Job data from Treg' : 'Funding data from Mindcase'}</small></div></div>
+          <div className="local-mode"><span className="local-mode-icon"><RiCloudLine size={17} aria-hidden="true" /></span><div className="text-body-2-medium">Private workspace{section.kind !== 'outreach' && <small className="text-caption-1-regular muted">{section.kind === 'jobs' ? 'Job data from Treg' : 'Funding data from Mindcase'}</small>}</div></div>
         </div>
       </aside>
-      {jobsActive ? <JobsBoard /> : <main className="workspace" id="queue">
+      {section.kind === 'outreach' ? <OutreachBoard selectedListingId={section.listingId} /> : section.kind === 'jobs' ? <JobsBoard /> : <main className="workspace" id="queue">
         <header className="workspace-title">
           <div><h1 className="text-title-1-semibold">Startup review</h1><p className="text-body-regular muted">Review recently funded companies before researching a role.</p></div>
           <Button className="import-button" leadingIcon={RiDownloadCloud2Line} disabled={importing || queue.state === 'loading'} onClick={() => void syncFunding()}>

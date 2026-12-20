@@ -15,6 +15,7 @@ import {
   employmentTypes, JOB_COST_USD, jobListingDetail, jobRoleTitles, jobsPage, jobsSearchFilters, PAGE_SIZE,
   type JobListingDetail, type JobSearchFilters, type JobsPage,
 } from '../shared/job-listings';
+import { outreachDomain, prepareOutreachResponse } from '../shared/job-outreach';
 import { readJson } from './api';
 import { JobCityField, type CityFieldValue } from './job-city-field';
 import { fitLabels, fitOrder, useJobFit } from './job-fit-ranking';
@@ -130,6 +131,44 @@ function JobPlaces({ places }: { places: JobListingDetail['indiaPlaces'] }) {
 
 function JobDetails({ row, fit, onClose }: { row: Row; fit: FitResult | undefined; onClose: () => void }) {
   const [detail, setDetail] = useState<Detail>({ state: 'loading' });
+  const [confirmDomain, setConfirmDomain] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const [outreachError, setOutreachError] = useState('');
+  const outreachRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => () => outreachRequest.current?.abort(), []);
+
+  async function prepare(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (outreachRequest.current) return;
+    const field = new FormData(event.currentTarget).get('domain');
+    const domain = confirmDomain ? outreachDomain.safeParse(field) : null;
+    if (domain && !domain.success) {
+      setOutreachError(domain.error.issues[0].message);
+      return;
+    }
+    const request = new AbortController();
+    outreachRequest.current = request;
+    setPreparing(true);
+    setOutreachError('');
+    try {
+      const result = await readJson('/api/job-outreach', prepareOutreachResponse, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ listingId: row.id, domain: domain?.data }),
+        signal: request.signal,
+      });
+      if (request.signal.aborted) return;
+      if (result.outcome === 'ready') window.location.hash = `#outreach/${encodeURIComponent(result.item.listingId)}`;
+      else if (result.outcome === 'domain_required') setConfirmDomain(true);
+      else setOutreachError(result.message);
+    } catch (error) {
+      if (!request.signal.aborted) setOutreachError(error instanceof Error ? error.message : 'Could not prepare outreach.');
+    } finally {
+      outreachRequest.current = null;
+      if (!request.signal.aborted) setPreparing(false);
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -167,6 +206,20 @@ function JobDetails({ row, fit, onClose }: { row: Row; fit: FitResult | undefine
           <h3 id="job-fit-heading">Why this ranking</h3>
           <p className="jobs-description"><strong>{fitLabels[fit.decision]}</strong> · {fit.reason}</p>
         </section>}
+        {detail.state === 'ready' && listing.status === 'active' && fit?.decision === 'strong' &&
+          <form aria-label="Prepare outreach" className="grid gap-2" onSubmit={prepare}>
+            {confirmDomain && <div className="jobs-native-field">
+              <Label htmlFor="jobs-outreach-domain">Official employer domain</Label>
+              <InputBase id="jobs-outreach-domain" name="domain" autoFocus required maxLength={253}
+                placeholder="example.com" autoComplete="off" aria-describedby="jobs-outreach-domain-hint" />
+              <p id="jobs-outreach-domain-hint" className="text-caption-1-regular muted">Use the employer’s website, not the job board or application site.</p>
+            </div>}
+            <div className="jobs-actions">
+              <Button type="submit" variant="secondary" disabled={preparing}>{confirmDomain ? 'Find verified contact' : 'Prepare outreach'}</Button>
+            </div>
+            <p role="status" className="jobs-progress">{preparing && <><Spinner size="sm" aria-hidden />Finding a verified contact…</>}</p>
+            <p role="alert" className={outreachError ? 'jobs-error' : undefined}>{outreachError}</p>
+          </form>}
         {detail.state === 'loading' && <p role="status" className="jobs-progress"><Spinner size="sm" aria-hidden />Loading job details…</p>}
         {detail.state === 'error' && <p role="alert" className="jobs-error">{detail.message}</p>}
         {detail.state === 'ready' && <section aria-labelledby="job-description-heading">

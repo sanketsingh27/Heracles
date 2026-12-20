@@ -113,6 +113,7 @@ export async function authorizeOutreachSender(env: IntegrationEnv, expectedSende
   if (!sender || sender.toLowerCase() !== expectedSender.toLowerCase()) {
     throw new ApiError(503, 'Configure the approved Gmail sender and reconnect its send-only account before approving again.');
   }
+  const sendToken = tokenResponse.extend({ scope: z.literal('https://www.googleapis.com/auth/gmail.send') });
   try {
     const body = new URLSearchParams({
       client_id: requireSetting(env.GMAIL_CLIENT_ID, 'GMAIL_CLIENT_ID'),
@@ -120,7 +121,7 @@ export async function authorizeOutreachSender(env: IntegrationEnv, expectedSende
       refresh_token: requireSetting(env.GMAIL_SEND_REFRESH_TOKEN, 'GMAIL_SEND_REFRESH_TOKEN'),
       grant_type: 'refresh_token',
     });
-    return parseProvider(tokenResponse, await providerJson('Google OAuth', 'https://oauth2.googleapis.com/token', {
+    return parseProvider(sendToken, await providerJson('Google OAuth', 'https://oauth2.googleapis.com/token', {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body,
     })).access_token;
   } catch {
@@ -146,7 +147,7 @@ export async function sendOutreachMessage(token: string, approval: Approval): Pr
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
-    if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
+    if (response.status >= 400 && response.status < 500 && response.status !== 408) {
       return { kind: 'blocked', reason: `Gmail rejected the message (HTTP ${response.status}). Review the issue and approve again.` };
     }
     return { kind: 'needs_review', reason: 'Gmail may have accepted this message. Check Gmail Sent before taking any action.' };

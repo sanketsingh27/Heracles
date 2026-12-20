@@ -9,7 +9,7 @@ import { prepareOutreach } from './job-outreach-prepare';
 
 const rowSchema = z.object({
   listing_id: z.string(), job_title: z.string(), company: z.string(), domain: z.string(), apply_url: z.string().nullable(),
-  contact_json: z.string(), recipient: z.string(), revision: z.number(), subject: z.string(), body: z.string(), notice: z.string().nullable(),
+  contact_json: z.string(), recipient: z.string(), revision: z.string(), subject: z.string(), body: z.string(), notice: z.string().nullable(),
   status: z.string(), approval_json: z.string().nullable(), send_at: z.number().nullable(), fit_resume_id: z.string(), fit_input_digest: z.string(),
   claim_at: z.number().nullable(), sent_at: z.number().nullable(), gmail_id: z.string().nullable(), confirmed_at: z.number().nullable(), reason: z.string().nullable(),
 });
@@ -53,10 +53,10 @@ async function prepare(request: Request, env: IntegrationEnv) {
   const guard = outreachFitGuard(fit);
   const inserted = await env.DB.prepare(`INSERT INTO job_outreach
     (listing_id, job_title, company, domain, apply_url, contact_json, recipient, revision, subject, body, notice, status, fit_resume_id, fit_input_digest)
-    SELECT ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'draft', ?, ? WHERE ${guard.sql}
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ? WHERE ${guard.sql}
     ON CONFLICT(listing_id) DO NOTHING RETURNING *`).bind(
       input.listingId, fit.listing.title, fit.listing.company ?? '', input.domain, fit.listing.applyUrl,
-      JSON.stringify(prepared.contact), prepared.contact.email, prepared.subject, prepared.body, prepared.notice,
+      JSON.stringify(prepared.contact), prepared.contact.email, crypto.randomUUID(), prepared.subject, prepared.body, prepared.notice,
       fit.resumeId, fit.inputDigest, ...guard.bindings,
     ).first();
   const row = inserted ?? await find(env.DB, input.listingId);
@@ -78,7 +78,7 @@ async function approve(env: IntegrationEnv, row: Row, approval: Approval) {
   }
   const fit = await currentOutreachFit(env.DB, row.listing_id);
   if (!fit || fit.resumeId !== row.fit_resume_id || fit.inputDigest !== row.fit_input_digest) {
-    throw new ApiError(409, 'This job no longer has the strong fit used for this draft.');
+    throw new ApiError(409, 'Rank this job again, then review and save the draft before approving.');
   }
   try {
     await authorizeOutreachSender(env, sender);
@@ -101,31 +101,37 @@ async function approve(env: IntegrationEnv, row: Row, approval: Approval) {
 
 async function mutate(request: Request, env: IntegrationEnv, listingId: string, action: string) {
   const body = await readBody(request);
-  const input = action === 'edit' ? parse(editOutreachInput, body) : action === 'approve'
-    ? parse(outreachApproval, body) : parse(outreachRevision, body);
+  const approval = action === 'approve' ? parse(outreachApproval, body) : null;
+  const draft = action === 'edit' ? parse(editOutreachInput, body) : null;
+  const { revision } = approval ?? draft ?? parse(outreachRevision, body);
   const row = await find(env.DB, listingId);
   if (!row) throw new ApiError(404, 'Outreach not found.');
-  if (action === 'approve') return approve(env, row, outreachApproval.parse(input));
+  if (approval) return approve(env, row, approval);
   if (action === 'cancel' && ['sending', 'sent', 'confirmed', 'needs_review', 'blocked'].includes(row.status)) return json(item(row));
-  if (row.revision !== input.revision) throw new ApiError(409, 'This outreach has changed. Refresh and review it again.');
+  if (row.revision !== revision) throw new ApiError(409, 'This outreach has changed. Refresh and review it again.');
   let updated: unknown;
-  if (action === 'edit') {
-    const draft = editOutreachInput.parse(input);
-    updated = await env.DB.prepare(`UPDATE job_outreach SET subject = ?, body = ?, revision = revision + 1,
-      status = 'draft', approval_json = NULL, send_at = NULL, claim_at = NULL, reason = NULL
-      WHERE listing_id = ? AND revision = ? AND status IN ('draft', 'scheduled', 'cancelled', 'blocked') RETURNING *`)
-      .bind(draft.subject, draft.body, listingId, input.revision).first();
+  if (draft) {
+    const currentFit = await currentOutreachFit(env.DB, listingId);
+    const fit = currentFit?.listing.company === row.company ? currentFit : null;
+    const guard = fit ? outreachFitGuard(fit) : null;
+    const updatedFit = guard ? `, fit_resume_id = ?, fit_input_digest = ?` : '';
+    updated = await env.DB.prepare(`UPDATE job_outreach SET subject = ?, body = ?, revision = ?,
+      status = 'draft', approval_json = NULL, send_at = NULL, claim_at = NULL, reason = NULL${updatedFit}
+      WHERE listing_id = ? AND revision = ? AND status IN ('draft', 'scheduled', 'cancelled', 'blocked')
+      ${guard ? `AND ${guard.sql}` : ''} RETURNING *`)
+      .bind(draft.subject, draft.body, crypto.randomUUID(), ...(fit ? [fit.resumeId, fit.inputDigest] : []),
+        listingId, revision, ...(guard?.bindings ?? [])).first();
   } else if (action === 'cancel') {
-    updated = await env.DB.prepare(`UPDATE job_outreach SET status = 'cancelled', revision = revision + 1,
+    updated = await env.DB.prepare(`UPDATE job_outreach SET status = 'cancelled', revision = ?,
       approval_json = NULL, send_at = NULL, reason = NULL
-      WHERE listing_id = ? AND revision = ? AND status = 'scheduled' RETURNING *`).bind(listingId, input.revision).first();
+      WHERE listing_id = ? AND revision = ? AND status = 'scheduled' RETURNING *`).bind(crypto.randomUUID(), listingId, revision).first();
   } else if (action === 'discard') {
     updated = await env.DB.prepare(`DELETE FROM job_outreach WHERE listing_id = ? AND revision = ? AND status IN ('draft', 'cancelled') RETURNING listing_id`)
-      .bind(listingId, input.revision).first();
+      .bind(listingId, revision).first();
     if (updated) return json(null);
   } else if (action === 'confirm-sent') {
     updated = await env.DB.prepare(`UPDATE job_outreach SET status = 'confirmed', confirmed_at = ?, reason = NULL
-      WHERE listing_id = ? AND revision = ? AND status = 'needs_review' RETURNING *`).bind(Date.now(), listingId, input.revision).first();
+      WHERE listing_id = ? AND revision = ? AND status = 'needs_review' RETURNING *`).bind(Date.now(), listingId, revision).first();
   } else {
     throw new ApiError(404, 'Route not found.');
   }

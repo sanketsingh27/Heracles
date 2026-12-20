@@ -6,7 +6,7 @@ CREATE TABLE job_outreach (
     apply_url TEXT,
     contact_json TEXT NOT NULL CHECK (json_valid(contact_json)),
     recipient TEXT NOT NULL,
-    revision INTEGER NOT NULL CHECK (revision > 0),
+    revision TEXT NOT NULL,
     subject TEXT NOT NULL,
     body TEXT NOT NULL,
     notice TEXT,
@@ -23,4 +23,3 @@ CREATE TABLE job_outreach (
 ) STRICT;
 
 CREATE INDEX job_outreach_due ON job_outreach (status, send_at);
-CREATE INDEX job_outreach_recipient ON job_outreach (recipient);

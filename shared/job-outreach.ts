@@ -12,7 +12,7 @@ export const outreachDraft = z.object({
   body: z.string().max(12_000),
 });
 export const prepareOutreachInput = z.object({ listingId, domain: outreachDomain.optional() }).strict();
-export const outreachRevision = z.object({ revision: z.number().int().positive() }).strict();
+export const outreachRevision = z.object({ revision: z.uuid() }).strict();
 export const editOutreachInput = outreachRevision.extend(outreachDraft.shape).strict();
 export const outreachWallTime = z.object({
   date: z.iso.date(), time: z.iso.time({ precision: -1 }), zone: z.string().trim().min(1).max(100),
@@ -24,7 +24,8 @@ export const outreachApproval = editOutreachInput.extend({
   schedule: outreachSchedule,
 }).strict();
 
-const item = editOutreachInput.extend({
+const item = z.object({
+  ...editOutreachInput.shape,
   listingId,
   jobTitle: z.string(),
   company: z.string(),
