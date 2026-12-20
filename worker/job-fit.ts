@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { fitInput, fitJudgments, resumeInput, type FitResult, type SavedResume } from '../shared/job-fit';
-import type { JobListing } from '../shared/job-listings';
+import { jobListing, type JobListing } from '../shared/job-listings';
 import type { IntegrationEnv } from './env';
 import { ApiError, json, providerJson, readBody, requireSetting } from './http';
 import { savedJobListings } from './job-listings';
@@ -18,6 +18,39 @@ async function listingDigest(input: ListingInput) {
   let hex = '';
   for (const byte of new Uint8Array(digest)) hex += byte.toString(16).padStart(2, '0');
   return hex;
+}
+
+export type OutreachFit = { listing: JobListing; detailsJson: string; resumeId: string; inputDigest: string };
+
+export async function currentOutreachFit(db: D1Database, listingId: string): Promise<OutreachFit | null> {
+  const row = await db.prepare(`SELECT listing.details_json AS detailsJson, resume.id AS resumeId
+    FROM job_listings AS listing CROSS JOIN job_resume AS resume
+    WHERE listing.provider = 'jobspipe' AND listing.provider_job_id = ? AND resume.singleton = 1`)
+    .bind(listingId).first<{ detailsJson: string; resumeId: string }>();
+  if (!row) return null;
+  const listing = jobListing.parse(JSON.parse(row.detailsJson));
+  if (listing.id !== listingId || listing.status !== 'active') return null;
+  const { title, company, location, description, employmentTypes } = listing;
+  const inputDigest = await listingDigest({ title, company, location, description: description?.slice(0, 4000) ?? null, employmentTypes });
+  const fit = { listing, detailsJson: row.detailsJson, resumeId: row.resumeId, inputDigest };
+  const guard = outreachFitGuard(fit);
+  const current = await db.prepare(`SELECT 1 WHERE ${guard.sql}`).bind(...guard.bindings).first();
+  return current ? fit : null;
+}
+
+export function outreachFitGuard(fit: OutreachFit): { sql: string; bindings: string[] } {
+  return {
+    sql: `EXISTS (
+      SELECT 1 FROM job_listings AS outreach_listing
+      JOIN job_resume AS outreach_resume ON outreach_resume.singleton = 1
+      JOIN job_fit_decisions AS outreach_decision ON outreach_decision.resume_id = outreach_resume.id
+        AND outreach_decision.listing_id = outreach_listing.provider_job_id
+      WHERE outreach_listing.provider = 'jobspipe' AND outreach_listing.provider_job_id = ?
+        AND outreach_listing.details_json = ? AND outreach_resume.id = ?
+        AND outreach_decision.input_digest = ? AND outreach_decision.decision = 'strong'
+    )`,
+    bindings: [fit.listing.id, fit.detailsJson, fit.resumeId, fit.inputDigest],
+  };
 }
 
 const modelResponse = z.object({

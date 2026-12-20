@@ -11,7 +11,7 @@ const runSchema = z.object({
   providerResponse: z.object({ httpStatus: z.number().int() }).nullable().optional(),
 });
 const personSchema = z.object({
-  name: z.string().nullish(), title: z.string().nullish(), company: z.string().nullish(), linkedinUrl: z.string().nullish(),
+  name: z.string().nullish(), title: z.string().nullish(), company: z.string().nullish(), linkedinUrl: z.string().nullish(), location: z.string().nullish(),
 });
 const searchSchema = z.object({ people: z.array(personSchema) });
 const emailSchema = z.object({
@@ -56,6 +56,57 @@ function websiteDomain(website: string | null) {
   } catch {
     return null;
   }
+}
+
+const publicMailDomains: Record<string, true> = Object.fromEntries([
+  'gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.in', 'yahoo.co.uk', 'ymail.com',
+  'hotmail.com', 'outlook.com', 'live.com', 'msn.com', 'icloud.com', 'me.com', 'mac.com',
+  'aol.com', 'proton.me', 'protonmail.com', 'pm.me', 'mail.com', 'gmx.com', 'gmx.net',
+  'zoho.com', 'yandex.com', 'yandex.ru', 'qq.com', '163.com', 'fastmail.com', 'hey.com',
+].map(domain => [domain, true]));
+
+export async function findOutreachContact(key: string, company: string, domain: string, title: string, location: string | null) {
+  if (publicMailDomains[domain]) return null;
+  const terms = title.toLowerCase().match(/[a-z0-9+#.]{3,}/g)?.filter(word =>
+    !['senior', 'junior', 'lead', 'staff', 'principal', 'associate', 'manager', 'remote', 'the', 'and', 'for'].includes(word)) ?? [];
+  const searches = [
+    { title: `${title} recruiter`, location, recruiter: true },
+    { title: `${title} manager`, location: null, recruiter: false },
+  ];
+  let enrichments = 0;
+  for (const search of searches) {
+    const searchLimit = search.recruiter ? 3 : 6;
+    const output = await run(key, '/free/linkedin/search', {
+      title: search.title, company, ...(search.location ? { location: search.location } : {}), limit: 10,
+    });
+    if (output === null) continue;
+    const people = searchSchema.safeParse(output);
+    if (!people.success) throw new ApiError(502, 'Monid returned an unrecognized people search result.');
+    for (const person of people.data.people.slice(0, 10)) {
+      if (!person.name || !person.title || !person.company || !person.linkedinUrl ||
+          normalized(person.company) !== normalized(company)) continue;
+      const role = person.title.toLowerCase();
+      if (search.recruiter ? !/\b(recruiter|recruiting|talent acquisition)\b/i.test(role) ||
+        !(terms.some(term => role.includes(term)) || Boolean(location && person.location &&
+          normalized(person.location).includes(normalized(location)))) :
+        !/\b(manager|director|head|lead|vp|vice president)\b/i.test(role) || !terms.some(term => role.includes(term))) continue;
+      const profile = contact.shape.profileUrl.safeParse(person.linkedinUrl);
+      if (!profile.success) continue;
+      if (enrichments >= searchLimit) break;
+      enrichments++;
+      const result = await run(key, '/free/people/enrich', { url: profile.data });
+      if (result === null) continue;
+      const email = emailSchema.safeParse(result);
+      if (!email.success) throw new ApiError(502, 'Monid returned an unrecognized email result.');
+      if (!email.data.verified || !email.data.email || !email.data.employer?.domain ||
+          email.data.employer.domain.toLowerCase().replace(/^www\./, '') !== domain ||
+          email.data.email.split('@')[1]?.toLowerCase() !== domain) continue;
+      const verified = contact.safeParse({ name: person.name, role: person.title, email: email.data.email,
+        profileUrl: profile.data, verifiedAt: new Date().toISOString() });
+      if (verified.success) return verified.data;
+    }
+  }
+  return null;
 }
 
 export async function contactRoute(request: Request, env: IntegrationEnv, companyId: string): Promise<Response> {
