@@ -30,7 +30,7 @@ const engineer = {
   id: 'fixture-123', job_title: 'Platform Engineer', company: 'Acme Technologies', location: 'Bengaluru',
   date_posted: '2026-10-31T23:00:00.000Z', status: 'active', country_code: 'IN', country_codes: ['IN'],
   sources: [{ provider: 'ashby' }],
-  employment_statuses: ['full_time'], description: 'Build an infrastructure platform.', salary_string: '₹20 lakh per year',
+  employment_statuses: ['full_time'], description: 'Work from our Bangalore office. Travel to Mumbai quarterly.', salary_string: '₹20 lakh per year',
   final_url: 'https://acme.example/careers/platform-engineer',
 };
 const designer = {
@@ -141,6 +141,11 @@ test('an India date-only search saves each page, resumes after an error, and rep
   const job = await detail.json();
   assert.equal(job.title, 'Senior Platform Engineer');
   assert.equal(job.description, engineer.description);
+  assert.equal(job.location, 'Bengaluru');
+  assert.deepEqual(job.indiaPlaces, [
+    { kind: 'work', place: 'Bengaluru', evidence: 'Work from our Bangalore office.' },
+    { kind: 'mention', place: 'Mumbai', evidence: 'Travel to Mumbai quarterly.' },
+  ]);
   assert.equal(job.applyUrl, engineer.final_url);
   assert.equal(job.salary, engineer.salary_string);
 });
@@ -154,4 +159,50 @@ test('job search validates dates, restricts cross-origin mutations, and requires
   const missing = await search(live);
   assert.equal(missing.status, 503);
   assert.match((await missing.json()).error, /TREG_TOKEN/);
+});
+
+test('saved job details separate work locations from other Indian places without re-fetching the posting', async () => {
+  const cases = [
+    [
+      'HQ: Bangalore. Location: Bengaluru or Pune, with travel to Mumbai. This role is not based in Chennai.',
+      [['work', 'Bengaluru'], ['work', 'Pune'], ['mention', 'Mumbai'], ['mention', 'Chennai']],
+    ],
+    [
+      'Location: Gurugram / Delhi-NCR. Support customers across Karnataka. Languages: Go and Hindi.',
+      [['work', 'Gurugram'], ['work', 'Delhi NCR'], ['mention', 'Karnataka']],
+    ],
+    [
+      'Remote within India. We have customers in Mumbai. Our headquarters are in Salem, Oregon.',
+      [['remote-india'], ['mention', 'Mumbai']],
+    ],
+    [
+      'Locations:\n- Cochin\n- Kolkata\nTravel to Pune once a quarter.',
+      [['work', 'Kochi'], ['work', 'Kolkata'], ['mention', 'Pune']],
+    ],
+    [
+      'This role is hybrid and requires you to work from the office in Bengaluru three days per week.',
+      [['work', 'Bengaluru']],
+    ],
+    ['Location: Pune (no travel required).', [['work', 'Pune']]],
+    ['Location: Salem, Tamil Nadu. Also available in Hyderabad, Pakistan.', [['work', 'Salem']]],
+    ['Remote. This role is not remote within India. Our system handles Go allocations.', []],
+    [null, []],
+  ];
+
+  for (const [index, [description, expected]] of cases.entries()) {
+    const id = `saved-location-${index}`;
+    const listing = { id, title: 'Engineer', company: 'Acme', location: 'Remote', status: 'active',
+      postedOn: '2026-10-31', employmentTypes: [], applyUrl: null, description, salary: null };
+    await DB.prepare(`
+      INSERT INTO job_listings
+        (provider, provider_job_id, posted_on, company_key, title_key, countries_json, employment_types_json, details_json, fetched_at)
+      VALUES ('jobspipe', ?, ?, 'acme', 'engineer', '["IN"]', '[]', ?, 0)
+    `).bind(id, listing.postedOn, JSON.stringify(listing)).run();
+    const response = await call(`/api/job-listings/${id}`);
+    assert.equal(response.status, 200);
+    const detail = await response.json();
+    assert.equal(detail.location, 'Remote');
+    assert.deepEqual(detail.indiaPlaces?.map(place => place.kind === 'remote-india'
+      ? [place.kind] : [place.kind, place.place]), expected, description ?? 'No description');
+  }
 });

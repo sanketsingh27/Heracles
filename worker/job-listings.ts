@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { JOB_COST_USD, PAGE_SIZE, jobListing, jobRoleTitles, jobsPage, jobsSearchFilters, type JobListing, type JobSearchFilters, type JobsPage } from '../shared/job-listings';
 import type { IntegrationEnv } from './env';
+import { detectIndiaPlaces } from './india-job-places';
 import { ApiError, json, readBody, requireSetting } from './http';
 
 const provider = 'jobspipe';
@@ -258,5 +259,6 @@ export async function jobListingRoute(encodedId: string, db: D1Database) {
   const row = await db.prepare('SELECT details_json FROM job_listings WHERE provider = ? AND provider_job_id = ?')
     .bind(provider, id).first<string>('details_json');
   if (!row) throw new ApiError(404, 'Job posting not found.');
-  return json(jobListing.parse(JSON.parse(row)));
+  const listing = jobListing.parse(JSON.parse(row));
+  return json({ ...listing, indiaPlaces: detectIndiaPlaces(listing.description) });
 }

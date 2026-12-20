@@ -281,6 +281,43 @@
   @apply text-headline-semibold;
 }
 
+.jobs-places {
+  @apply grid gap-3 rounded-xl border border-separator-border p-3;
+}
+
+.jobs-places h3, .jobs-place-labels {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.jobs-places h3 svg {
+  @apply shrink-0 text-foreground-icon-secondary;
+}
+
+.jobs-places-group + .jobs-places-group {
+  border-block-start: 1px solid var(--color-separator-border);
+  padding-block-start: 12px;
+}
+
+.jobs-places-group h4 {
+  @apply text-body-2-regular font-semibold text-text-primary;
+}
+
+.jobs-places-group ul {
+  @apply mt-1.5 grid list-none gap-2 p-0 text-body-2-regular text-text-secondary;
+}
+
+.jobs-place-labels {
+  flex-wrap: wrap;
+  margin-block-end: 2px;
+}
+
+.jobs-place-labels span, .jobs-places q {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .jobs-description {
   margin-block-start: 8px;
   white-space: pre-wrap;

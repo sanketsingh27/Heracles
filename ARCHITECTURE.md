@@ -76,6 +76,12 @@ Install the Codex CLI and a current Node.js release on the VPS. Run `node script
 
 Set `HERACLES_ORIGIN`, `RUNNER_TOKEN`, and `CODEX_API_KEY` in the runner's private environment. `HERACLES_ORIGIN` must be the operator's HTTPS origin or an HTTP loopback origin for local use. To use an existing Codex login instead of an API key, authenticate as the runner user and point `CODEX_HOME` at its auth store. The runner can produce a proposal for review or rank open job listings. It cannot publish artifacts or send email.
 
+### Find Indian places in a job description
+
+Open a job on the **Jobs** board. **Places in the job description** shows work locations and other places in separate groups. Read the quote under each place to see why it appears. The provider's **Location** field does not change.
+
+The Worker checks the saved description when you open the job. It uses a local catalog of Indian cities, states, union territories, and aliases. A plain “Remote” does not mean “Remote within India.” The detector does not cover every place or phrase, so an absent match does not mean the job is unavailable in that place. This check does not call an external service.
+
 To rank jobs locally, run `npm run db:migrate`. Set `RUNNER_TOKEN` in `.dev.vars` and restart Vite. On the **Jobs** board, search, open **Rank by fit**, and paste your résumé text. Submit up to 25 open listings at a time. In a second terminal, run `HERACLES_ORIGIN=http://127.0.0.1:5173 node --env-file=.dev.vars scripts/codex-runner.mjs`. Run the command again for each new batch, or schedule it.
 
 The ranking sends résumé text and excerpts of the saved job descriptions to GPT. Remove contact details before you submit. Heracles clears the input from the run record when the runner completes or reports a failure. Expired input is cleared the next time the ranking API or the runner checks the queue.

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { RiArrowRightSLine, RiBriefcaseLine, RiExternalLinkLine, RiSearchLine } from '@remixicon/react';
+import { RiArrowRightSLine, RiBriefcaseLine, RiExternalLinkLine, RiMapPin2Line, RiSearchLine } from '@remixicon/react';
 import { Chip } from '@/components/base/badges/chip';
 import { Button, ButtonLink } from '@/components/base/buttons/button';
 import { Drawer, DrawerBody, DrawerFooter, DrawerHeader } from '@/components/base/drawer/drawer';
@@ -12,8 +12,8 @@ import { Spinner } from '@/components/base/spinner/spinner';
 import { Textarea } from '@/components/base/textarea/textarea';
 import { FIT_BATCH_SIZE, FIT_RESUME_LIMIT } from '../shared/job-fit';
 import {
-  employmentTypes, JOB_COST_USD, jobListing, jobRoleTitles, jobsPage, jobsSearchFilters, PAGE_SIZE,
-  type JobListing, type JobSearchFilters, type JobsPage,
+  employmentTypes, JOB_COST_USD, jobListingDetail, jobRoleTitles, jobsPage, jobsSearchFilters, PAGE_SIZE,
+  type JobListingDetail, type JobSearchFilters, type JobsPage,
 } from '../shared/job-listings';
 import { readJson } from './api';
 import { fitLabels, fitOrder, useJobFit } from './job-fit-ranking';
@@ -33,7 +33,7 @@ type Source = JobsPage['source'];
 type Search = { filters: JobSearchFilters; source: Source; searchId?: string; roleTitles?: string[] };
 type Row = JobsPage['jobs'][number] & { source: Source };
 type Results = { search: Search; rows: Row[]; nextPage: number | null; total: number | null; fetched: number };
-type Detail = { state: 'loading' } | { state: 'ready'; listing: JobListing } | { state: 'error'; message: string };
+type Detail = { state: 'loading' } | { state: 'ready'; listing: JobListingDetail } | { state: 'error'; message: string };
 
 function dateInput(date: Date) {
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -90,12 +90,42 @@ function mergePage(current: Results, page: JobsPage): Results {
   return { ...current, rows: [...byId.values()], nextPage: page.nextPage, total: page.total, fetched: page.fetched };
 }
 
+function JobPlaces({ places }: { places: JobListingDetail['indiaPlaces'] }) {
+  if (places.length === 0) return null;
+  const work = new Map<string, string[]>();
+  const mentions = new Map<string, string[]>();
+  for (const place of places) {
+    const group = place.kind === 'mention' ? mentions : work;
+    const label = place.kind === 'remote-india' ? 'Remote within India' : place.place;
+    const labels = group.get(place.evidence);
+    if (labels) labels.push(label);
+    else group.set(place.evidence, [label]);
+  }
+
+  return <section className="jobs-places" aria-labelledby="job-places-heading">
+    <h3 id="job-places-heading"><RiMapPin2Line aria-hidden="true" size={18} />Places in the job description</h3>
+    {([['Work locations', work], ['Other places mentioned', mentions]] as const).map(([title, excerpts]) =>
+      excerpts.size > 0 && <div className="jobs-places-group" key={title}>
+        <h4>{title}</h4>
+        <ul>
+          {[...excerpts].map(([evidence, labels]) => <li key={evidence}>
+            <div className="jobs-place-labels">
+              {labels.map(label => <Chip key={label} variant="caption" color={excerpts === work ? 'blue' : 'soft'}>{label}</Chip>)}
+            </div>
+            <q>{evidence}</q>
+          </li>)}
+        </ul>
+      </div>,
+    )}
+  </section>;
+}
+
 function JobDetails({ row, onClose }: { row: Row; onClose: () => void }) {
   const [detail, setDetail] = useState<Detail>({ state: 'loading' });
 
   useEffect(() => {
     const controller = new AbortController();
-    readJson(`/api/job-listings/${encodeURIComponent(row.id)}`, jobListing, { signal: controller.signal })
+    readJson(`/api/job-listings/${encodeURIComponent(row.id)}`, jobListingDetail, { signal: controller.signal })
       .then(listing => { if (!controller.signal.aborted) setDetail({ state: 'ready', listing }); })
       .catch(error => {
         if (!controller.signal.aborted) setDetail({ state: 'error', message: error instanceof Error ? error.message : 'Could not load the job.' });
@@ -124,6 +154,7 @@ function JobDetails({ row, onClose }: { row: Row; onClose: () => void }) {
           <div><dt>Result source</dt><dd>{sourceLabel(row.source)}</dd></div>
           {detail.state === 'ready' && detail.listing.salary && <div><dt>Salary</dt><dd>{detail.listing.salary}</dd></div>}
         </dl>
+        {detail.state === 'ready' && <JobPlaces places={detail.listing.indiaPlaces} />}
         {detail.state === 'loading' && <p role="status" className="jobs-progress"><Spinner size="sm" aria-hidden />Loading job details…</p>}
         {detail.state === 'error' && <p role="alert" className="jobs-error">{detail.message}</p>}
         {detail.state === 'ready' && <section aria-labelledby="job-description-heading">

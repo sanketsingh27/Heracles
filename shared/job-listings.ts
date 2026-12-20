@@ -30,6 +30,13 @@ export const jobListing = jobSummary.extend({
   salary: z.string().nullable(),
 });
 
+const indiaPlaceMention = z.discriminatedUnion('kind', [
+  z.object({ kind: z.enum(['work', 'mention']), place: z.string(), evidence: z.string() }),
+  z.object({ kind: z.literal('remote-india'), evidence: z.string() }),
+]);
+
+export const jobListingDetail = jobListing.extend({ indiaPlaces: z.array(indiaPlaceMention) });
+
 export const jobsPage = z.object({
   jobs: z.array(jobSummary),
   source: z.enum(['api', 'sql']),
@@ -42,4 +49,6 @@ export const jobsPage = z.object({
 
 export type JobSearchFilters = z.infer<typeof jobsSearchFilters>;
 export type JobListing = z.infer<typeof jobListing>;
+export type JobListingDetail = z.infer<typeof jobListingDetail>;
+export type IndiaPlaceMention = z.infer<typeof indiaPlaceMention>;
 export type JobsPage = z.infer<typeof jobsPage>;
