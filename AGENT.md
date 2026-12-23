@@ -11,6 +11,12 @@ Use Simplified Technical English (ASD-STE100) in replies by default. Use short s
 - If I need to act, give me the next step.
 - Stop when you have answered the question. Add detail when I ask for it.
 
+## UI work
+
+Use the `boardui` MCP server before proposing, implementing, or reviewing UI changes. This includes new features with a UI and changes to existing screens, components, layouts, styles, or interactions.
+
+Call the relevant BoardUI tool for component or pattern guidance before you choose an approach. If the server is unavailable, report that before proceeding with the project's existing UI patterns.
+
 <!-- BEGIN PERSONAL DELEGATION -->
 
 ## Personal delegation preferences
