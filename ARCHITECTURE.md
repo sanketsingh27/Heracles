@@ -85,7 +85,7 @@ Remove contact details before you save the résumé. Ranking stores no extra cop
 
 ### Draft a job outreach email
 
-Open a strong-fit job and choose **Draft outreach email**. Heracles saves the draft in **Outreach** without Monid or Gmail. Review and edit it there. If the model cannot produce a draft, enter the subject and body yourself.
+Open a strong-fit job and choose **Draft outreach email**. A notification at the bottom shows progress while OpenAI drafts the email. Heracles saves the draft in **Outreach** without Monid or Gmail. Select **Open draft** in the notification to review and edit the saved email. If OpenAI cannot write the email, the notification explains why and lets you open the blank draft.
 
 ### Find a recipient and schedule a job outreach email
 

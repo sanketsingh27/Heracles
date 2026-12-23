@@ -18,7 +18,7 @@ Land OUT-A first. After that, OUT-B, OUT-C, OUT-D, and OUT-E can all start again
 ## UI and HTTP contract
 
 - `OutreachBoard({ selectedListingId }: { selectedListingId: string | null })` reads `GET /api/job-outreach`, then opens the selected record if present. Access the board at `#outreach` or `#outreach/<encoded listing id>`. Closing the drawer returns focus to the record's button or the board heading if the button no longer exists.
-- **Draft outreach email** calls `POST /api/job-outreach` with `{ listingId }`. A `ready` result opens the new or existing saved draft. Neither Monid nor Gmail runs on this request.
+- **Draft outreach email** calls `POST /api/job-outreach` with `{ listingId }`. Jobs shows a bottom notification while the request runs. A `ready` result adds an **Open draft** or **Open outreach** link to the saved record without navigating. Neither Monid nor Gmail runs on this request.
 - `GET /api/job-outreach` returns `{ sender, lookupEnabled, items }`. A draft can have a null domain and contact. Addressed records show scheduled and confirmed history for the same recipient, across companies.
 - `POST /api/job-outreach/:listingId/contact` takes `{ revision, domain }` from an undelivered draft when lookup is enabled. Confirm the official employer domain without relying on the Apply URL. Attach a verified contact without replacing the saved message. If lookup fails, keep the draft.
 - `POST /api/job-outreach/:listingId/edit` saves subject and body with the current row revision. A new UUID prevents stale requests from affecting a discarded and recreated draft. Editing a scheduled item removes its approval. Editing a cancelled or blocked item reopens it as a draft.

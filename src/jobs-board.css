@@ -333,6 +333,26 @@
   padding-block-start: 12px;
 }
 
+.jobs-draft-notice {
+  @apply mx-4 my-1 flex flex-wrap items-center gap-3 rounded-2xl border border-separator-border bg-background-primary-default px-3 py-2.5 text-body-2-regular shadow-md;
+  overflow-wrap: anywhere;
+}
+
+.jobs-draft-notice-copy {
+  flex: 1 1 12rem;
+  min-inline-size: 0;
+}
+
+.jobs-draft-notice-floating {
+  position: fixed;
+  z-index: 10;
+  inset-inline: 0;
+  inset-block-end: max(12px, env(safe-area-inset-bottom));
+  max-inline-size: 30rem;
+  margin-inline: auto;
+  inline-size: calc(100% - 24px);
+}
+
 @container jobs (width >= 55rem) {
   .jobs-filters {
     grid-template-columns: repeat(4, minmax(0, 1fr));

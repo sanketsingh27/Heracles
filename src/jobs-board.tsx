@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { RiArrowRightSLine, RiBriefcaseLine, RiDatabase2Line, RiDownloadCloud2Line, RiExternalLinkLine, RiMapPin2Line, RiSearchLine } from '@remixicon/react';
 import { Chip } from '@/components/base/badges/chip';
 import { Button, ButtonLink } from '@/components/base/buttons/button';
+import { CloseButton } from '@/components/base/buttons/close-button';
 import { Drawer, DrawerBody, DrawerFooter, DrawerHeader } from '@/components/base/drawer/drawer';
 import { Input, InputBase } from '@/components/base/input/input';
 import { Label } from '@/components/base/input/label';
@@ -37,6 +38,11 @@ type Search = { filters: JobSearchFilters; source: Source; city?: string; search
 type Row = JobsPage['jobs'][number] & { source: Source };
 type Results = { search: Search; rows: Row[]; nextPage: number | null; total: number | null; fetched: number };
 type Detail = { state: 'loading' } | { state: 'ready'; listing: JobListingDetail } | { state: 'error'; message: string };
+type DraftNotice = { title: string } & (
+  { kind: 'drafting' } |
+  { kind: 'ready'; message: string; href: string; action: string } |
+  { kind: 'error'; message: string }
+);
 
 function dateInput(date: Date) {
   const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -129,37 +135,11 @@ function JobPlaces({ places }: { places: JobListingDetail['indiaPlaces'] }) {
   </section>;
 }
 
-function JobDetails({ row, fit, onClose }: { row: Row; fit: FitResult | undefined; onClose: () => void }) {
+function JobDetails({ row, fit, onClose, onDraft, drafting, draftNotice }: {
+  row: Row; fit: FitResult | undefined; onClose: () => void;
+  onDraft: () => void; drafting: boolean; draftNotice: ReactNode;
+}) {
   const [detail, setDetail] = useState<Detail>({ state: 'loading' });
-  const [preparing, setPreparing] = useState(false);
-  const [outreachError, setOutreachError] = useState('');
-  const outreachRequest = useRef<AbortController | null>(null);
-
-  useEffect(() => () => outreachRequest.current?.abort(), []);
-
-  async function draftEmail() {
-    if (outreachRequest.current) return;
-    const request = new AbortController();
-    outreachRequest.current = request;
-    setPreparing(true);
-    setOutreachError('');
-    try {
-      const result = await readJson('/api/job-outreach', outreachResult, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ listingId: row.id }),
-        signal: request.signal,
-      });
-      if (request.signal.aborted) return;
-      if (result.outcome === 'ready') window.location.hash = `#outreach/${encodeURIComponent(result.item.listingId)}`;
-      else setOutreachError(result.message);
-    } catch (error) {
-      if (!request.signal.aborted) setOutreachError(error instanceof Error ? error.message : 'Could not draft an email.');
-    } finally {
-      outreachRequest.current = null;
-      if (!request.signal.aborted) setPreparing(false);
-    }
-  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -198,12 +178,8 @@ function JobDetails({ row, fit, onClose }: { row: Row; fit: FitResult | undefine
           <p className="jobs-description"><strong>{fitLabels[fit.decision]}</strong> · {fit.reason}</p>
         </section>}
         {detail.state === 'ready' && listing.status === 'active' && fit?.decision === 'strong' &&
-          <div className="grid gap-2">
-            <div className="jobs-actions">
-              <Button variant="secondary" disabled={preparing} onClick={() => void draftEmail()}>Draft outreach email</Button>
-            </div>
-            <p role="status" className="jobs-progress">{preparing && <><Spinner size="sm" aria-hidden />Drafting email…</>}</p>
-            <p role="alert" className={outreachError ? 'jobs-error' : undefined}>{outreachError}</p>
+          <div className="jobs-actions">
+            <Button variant="secondary" aria-disabled={drafting} onClick={onDraft}>Draft outreach email</Button>
           </div>}
         {detail.state === 'loading' && <p role="status" className="jobs-progress"><Spinner size="sm" aria-hidden />Loading job details…</p>}
         {detail.state === 'error' && <p role="alert" className="jobs-error">{detail.message}</p>}
@@ -220,6 +196,7 @@ function JobDetails({ row, fit, onClose }: { row: Row; fit: FitResult | undefine
           {listing.status === 'closed' ? 'View posting' : 'Apply'}
         </ButtonLink>
       </DrawerFooter>}
+      {draftNotice}
     </Drawer>
   );
 }
@@ -244,6 +221,8 @@ export function JobsBoard() {
   const activeIds = useMemo(() => results?.rows.filter(row => row.status === 'active').map(row => row.id) ?? [], [results]);
   const fit = useJobFit(resume?.id ?? null, activeIds);
   const [selected, setSelected] = useState<Row | null>(null);
+  const [draftNotice, setDraftNotice] = useState<DraftNotice | null>(null);
+  const draftRequest = useRef<AbortController | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<'page' | 'bulk' | null>(null);
   const [showQuote, setShowQuote] = useState(false);
@@ -251,7 +230,10 @@ export function JobsBoard() {
   const currentRequest = useRef<AbortController | null>(null);
   const stopBulk = useRef(false);
 
-  useEffect(() => () => currentRequest.current?.abort(), []);
+  useEffect(() => () => {
+    currentRequest.current?.abort();
+    draftRequest.current?.abort();
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -265,6 +247,41 @@ export function JobsBoard() {
       .finally(() => { if (!controller.signal.aborted) setResumeLoading(false); });
     return () => controller.abort();
   }, [resumeLoadAttempt]);
+
+  async function draftEmail(row: Row) {
+    if (draftRequest.current) return;
+    const request = new AbortController();
+    draftRequest.current = request;
+    setDraftNotice({ kind: 'drafting', title: row.title });
+    try {
+      const result = await readJson('/api/job-outreach', outreachResult, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ listingId: row.id }),
+        signal: request.signal,
+      });
+      if (request.signal.aborted) return;
+      if (result.outcome === 'unavailable') {
+        setDraftNotice({ kind: 'error', title: row.title, message: result.message });
+        return;
+      }
+      const { item } = result;
+      const isDraft = item.status === 'draft';
+      setDraftNotice({
+        kind: 'ready',
+        title: item.jobTitle,
+        message: !isDraft ? 'Outreach already exists for this job.' : item.notice ?? 'Email draft is ready to review.',
+        href: `#outreach/${encodeURIComponent(item.listingId)}`,
+        action: isDraft ? 'Open draft' : 'Open outreach',
+      });
+    } catch (error) {
+      if (!request.signal.aborted) {
+        setDraftNotice({ kind: 'error', title: row.title, message: error instanceof Error ? error.message : 'Could not draft the email. Try again.' });
+      }
+    } finally {
+      draftRequest.current = null;
+    }
+  }
 
   function closeResumeEditor() {
     setResumeError('');
@@ -372,6 +389,23 @@ export function JobsBoard() {
   const rows = useMemo(() => results ? fitOrder(results.rows, fit.ranked) : [], [results, fit.ranked]);
   const ranking = fit.status.kind === 'running';
   const rankedCount = activeIds.reduce((count, id) => count + Number(fit.ranked.has(id)), 0);
+  const notification = (
+    <div className={draftNotice ? `jobs-draft-notice${selected ? '' : ' jobs-draft-notice-floating'}` : 'sr-only'}>
+      <div role="status" className="jobs-draft-notice-copy">
+        {draftNotice && <>
+          <p className="jobs-progress">
+            {draftNotice.kind === 'drafting' && <Spinner size="sm" aria-hidden />}
+            <span className={draftNotice.kind === 'error' ? 'jobs-error' : 'text-text-primary'}>
+              {draftNotice.kind === 'drafting' ? 'Drafting email with AI…' : draftNotice.message}
+            </span>
+          </p>
+          <p className="muted">{draftNotice.title}</p>
+        </>}
+      </div>
+      {draftNotice?.kind === 'ready' && <ButtonLink size="small" href={draftNotice.href}>{draftNotice.action}</ButtonLink>}
+      {draftNotice && draftNotice.kind !== 'drafting' && <CloseButton size="md" aria-label="Dismiss draft notification" onClick={() => setDraftNotice(null)} />}
+    </div>
+  );
 
   return (
     <main className="workspace jobs-board" id="jobs">
@@ -542,7 +576,8 @@ export function JobsBoard() {
           </div>
         </footer>}
       </section>}
-      {selected && <JobDetails key={selected.id} row={selected} fit={fit.ranked.get(selected.id)} onClose={() => setSelected(null)} />}
+      {selected ? <JobDetails key={selected.id} row={selected} fit={fit.ranked.get(selected.id)} onClose={() => setSelected(null)}
+        onDraft={() => void draftEmail(selected)} drafting={draftNotice?.kind === 'drafting'} draftNotice={notification} /> : notification}
     </main>
   );
 }
