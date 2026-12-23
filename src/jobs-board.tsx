@@ -176,7 +176,7 @@ function JobDetails({ row, fit, onClose }: { row: Row; fit: FitResult | undefine
   const safeApply = apply && ['https:', 'http:'].includes(apply.protocol) && !apply.username && !apply.password ? apply.href : null;
 
   return (
-    <Drawer isOpen placement="end" size="lg" isDismissable={false} onOpenChange={open => { if (!open) onClose(); }}>
+    <Drawer isOpen placement="end" size="lg" onOpenChange={open => { if (!open) onClose(); }}>
       <DrawerHeader
         title={<span className="text-title-2-semibold wrap-anywhere">{listing.title}</span>}
         description={listing.company ?? 'Company not listed'}
