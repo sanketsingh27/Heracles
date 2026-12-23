@@ -204,6 +204,24 @@ test('drafting saves a private email without Monid or Gmail, and contact lookup 
   await success(call(at(id, 'cancel'), { revision: reviewed.revision }));
 });
 
+test('a strong fit outside the drafting skill list still gets a reviewable email', async t => {
+  const cases = providers(t);
+  const id = await seed('unlisted-skill', {
+    title: 'Streaming Platform Engineer',
+    description: 'Build and operate event pipelines using Kafka Streams.',
+  });
+  const { resume } = await saveResume('Built and operated event pipelines using Kafka Streams.');
+  const { results } = await rank(resume.id, [id]);
+  assert.equal(results[0].decision, 'strong');
+
+  const created = await prepare(id);
+  assert.match(created.subject, /Streaming Platform Engineer/, created.notice ?? undefined);
+  assert.match(created.body, /Streaming Platform Engineer/);
+  assert.doesNotMatch(created.body, /Kafka|built|operated|experience/i);
+  assert.equal(cases.draftRequests.length, 0);
+  assert.deepEqual(await view(id), created);
+});
+
 test('approval is exact, at one future instant, and one claim wins against cancellation', async t => {
   const cases = providers(t);
   const ids = await Promise.all(['cancel-first', 'claim-first'].map(key => seed(key)));

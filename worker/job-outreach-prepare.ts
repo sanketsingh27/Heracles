@@ -31,7 +31,14 @@ export async function prepareOutreach(env: IntegrationEnv, { fit }: { fit: Outre
   const resume = await env.DB.prepare('SELECT text FROM job_resume WHERE singleton = 1 AND id = ?').bind(fit.resumeId).first<string>('text');
   if (!resume) return blank('The saved résumé is no longer available.');
   const evidence = evidenceFor(resume, `${listing.title}\n${listing.description ?? ''}`);
-  if (!evidence.length) return blank('No matching skills were found in the saved résumé.');
+  if (!evidence.length) {
+    const role = listing.title.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 200) || 'open role';
+    return {
+      subject: `Interest in ${role}`.slice(0, 200),
+      body: `I'm interested in the ${role} opening. What are the team's priorities for this hire? I'd be glad to share more about my background.`,
+      notice: 'Your draft is ready. Add relevant experience before sending.',
+    };
+  }
   try {
     const response = await providerJson('OpenAI', 'https://api.openai.com/v1/responses', {
       method: 'POST',
