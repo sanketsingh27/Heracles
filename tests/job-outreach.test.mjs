@@ -8,7 +8,7 @@ const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery
 const { default: worker } = await vite.ssrLoadModule('/worker/index.ts');
 const { dispatchJobOutreach } = await vite.ssrLoadModule('/worker/job-outreach-dispatch.ts');
 const { outreachTimes } = await vite.ssrLoadModule('/shared/job-outreach-time.ts');
-const runtime = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default {}', d1Databases: ['DB'] }));
+const runtime = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default {}', d1Databases: ['DB', 'UNMIGRATED'] }));
 after(async () => { await runtime.dispose(); await vite.close(); });
 const DB = await runtime.getD1Database('DB');
 for (const name of (await readdir(new URL('../migrations/', import.meta.url))).sort()) {
@@ -113,6 +113,22 @@ function approval(item, sendAt = Math.ceil((Date.now() + 120_000) / 60_000) * 60
   return { revision: item.revision, sender, recipient, subject: item.subject, body: item.body,
     schedule: { date: iso.slice(0, 10), time: iso.slice(11, 16), zone: 'UTC', offsetMinutes: 0, sendAt } };
 }
+
+test('unmigrated outreach exposes a recovery message and a private diagnostic reference', async t => {
+  const DB = await runtime.getD1Database('UNMIGRATED');
+  const log = t.mock.method(console, 'error', () => {});
+  const listingId = 'private-listing-test@example.test';
+  const response = await call(`${base}?secret=private-query`, { listingId }, { env: { DB } });
+  const body = await response.json();
+  assert.equal(response.status, 503, body.error);
+  assert.match(body.error, /apply the D1 migrations/i);
+  assert.match(body.errorId, /^[\da-f-]{36}$/);
+  const record = log.mock.calls[0]?.arguments[0];
+  assert.equal(record.errorId, body.errorId);
+  assert.equal(record.operation, 'job-outreach');
+  assert.equal(record.reason, 'outreach_schema_missing');
+  assert.doesNotMatch(JSON.stringify(record), /private-listing-test|private-query|example\.test/);
+});
 
 test('private preparation proves fit and contact, never uses a posting URL as identity, and recovers one draft per job', async t => {
   const cases = providers(t);

@@ -86,14 +86,37 @@ async function route(request: Request, env: IntegrationEnv) {
   throw new ApiError(404, 'Route not found.');
 }
 
+function requestFailure(request: Request, env: IntegrationEnv, error: unknown) {
+  if (error instanceof ApiError && error.status < 500) return json({ error: error.message }, error.status);
+
+  const url = new URL(request.url);
+  const operation = /^\/api\/(cases|funding|job-fit|job-listings|job-listing-cities|job-outreach|job-resume|runner)(?=\/|$)/.exec(url.pathname)?.[1]
+    ?? (url.pathname.startsWith('/share/') ? 'share' : 'unknown');
+  const method = /^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)$/.test(request.method) ? request.method : 'other';
+  const databaseError = error instanceof Error && error.message.startsWith('D1_ERROR:');
+  const missingOutreach = operation === 'job-outreach' && databaseError &&
+    /^D1_ERROR: no such table: job_outreach(?=:|$)/.test(error.message);
+  const status = error instanceof ApiError ? error.status : missingOutreach ? 503 : 500;
+  const errorId = crypto.randomUUID();
+  const source = error instanceof Error ? error.stack?.replace(`${error.name}: ${error.message}`, '')
+    .match(/^\s+at [^\n]*[/\\]worker[/\\]([a-z-]+\.ts:\d+:\d+)\)?$/m)?.[1] : undefined;
+  console.error({
+    event: 'heracles.request_failed', errorId, operation, method, status, source,
+    reason: missingOutreach ? 'outreach_schema_missing' : databaseError ? 'd1_error' : error instanceof ApiError ? 'api_error' : 'unexpected_error',
+  });
+
+  const message = error instanceof ApiError ? error.message : missingOutreach
+    ? `Outreach is not set up in the database. Apply the D1 migrations${localWorkspace(url, env) ? ' (0012_job_outreach.sql)' : ''}.`
+    : 'Heracles could not complete this request.';
+  return json({ error: message, errorId }, status);
+}
+
 export default {
   async fetch(request, env) {
     try {
       return await route(request, env);
     } catch (error) {
-      if (error instanceof ApiError) return json({ error: error.message }, error.status);
-      console.error('Heracles request failed:', error instanceof Error ? error.name : typeof error);
-      return json({ error: 'Heracles could not complete this request.' }, 500);
+      return requestFailure(request, env, error);
     }
   },
   async scheduled(_controller, env) {

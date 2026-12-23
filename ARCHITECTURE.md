@@ -93,6 +93,10 @@ Choose a future local time and time zone, then review the exact sender, recipien
 
 Run `node --test tests/job-outreach.test.mjs` to verify the Worker with isolated D1 and provider fixtures. Follow the [Outreach pilot checklist](tickets/job-outreach-tickets.md#controlled-pilot) before enabling real contact lookup or dispatch.
 
+If Outreach reports that the database is not set up, run `npx wrangler d1 migrations list heracles --local`. Review the pending migrations before you apply them. Outreach needs `0012_job_outreach.sql`.
+
+For API failures with a reference, find the same `errorId` in the `npm run dev` terminal. For a deployed Worker, start `npx wrangler tail heracles --format json --search heracles.request_failed` before the next failure. The structured record includes the operation, HTTP status, and failure category. It excludes raw errors, URLs, request headers, bodies, and provider responses.
+
 ### Find Indian places in a job description
 
 On the **Jobs** board, select **India** and enter a name in **City**. The list shows cities from saved jobs in the selected date range. Select a city, then choose **Search**. A city selection switches the source to **Saved jobs**. The database icon marks saved results. The cloud download icon marks results fetched from Treg in the current search.
