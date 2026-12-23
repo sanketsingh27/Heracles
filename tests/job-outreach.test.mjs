@@ -58,7 +58,7 @@ async function seed(suffix, overrides = {}) {
 }
 
 function providers(t) {
-  const cases = { contact: 'valid', sends: [], lookups: [], draftRequests: [], failOAuth: false, send: () => Response.json({ id: 'mail-accepted' }) };
+  const cases = { contact: 'valid', sends: [], lookups: [], draftRequests: [], oauthCalls: 0, failOAuth: false, send: () => Response.json({ id: 'mail-accepted' }) };
   const completed = (output, httpStatus = 200) => Response.json({ runId: 'fixture', status: 'COMPLETED', providerResponse: { httpStatus }, output });
   const fetch = globalThis.fetch;
   t.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -88,6 +88,7 @@ function providers(t) {
         employer: { domain: cases.contact === 'wrong-domain' ? 'other.test' : cases.contact === 'personal' ? 'gmail.com' : 'acme.test' } });
     }
     if (url === 'https://oauth2.googleapis.com/token') {
+      cases.oauthCalls++;
       assert.equal(init.body.get('refresh_token'), 'send-token');
       return cases.failOAuth ? Response.json({ error: 'invalid_grant' }, { status: 400 }) : Response.json({ access_token: 'gmail-access', scope: 'https://www.googleapis.com/auth/gmail.send' });
     }
@@ -103,10 +104,17 @@ function providers(t) {
 }
 
 const prepare = async (listingId, options) => {
-  const result = await success(call(base, { listingId, domain: 'acme.test' }, options));
+  const result = await success(call(base, { listingId }, options));
   assert.equal(result.outcome, 'ready');
   return result.item;
 };
+const attachContact = (item, domain = 'acme.test', options) =>
+  success(call(at(item.listingId, 'contact'), { revision: item.revision, domain }, options));
+async function addressedDraft(id) {
+  const result = await attachContact(await prepare(id));
+  assert.equal(result.outcome, 'ready');
+  return result.item;
+}
 const edit = (item, fields = draft) => success(call(at(item.listingId, 'edit'), { revision: item.revision, ...fields }));
 function approval(item, sendAt = Math.ceil((Date.now() + 120_000) / 60_000) * 60_000) {
   const iso = new Date(sendAt).toISOString();
@@ -130,47 +138,64 @@ test('unmigrated outreach exposes a recovery message and a private diagnostic re
   assert.doesNotMatch(JSON.stringify(record), /private-listing-test|private-query|example\.test/);
 });
 
-test('private preparation proves fit and contact, never uses a posting URL as identity, and recovers one draft per job', async t => {
+test('drafting saves a private email without Monid or Gmail, and contact lookup is a separate action', async t => {
   const cases = providers(t);
   const id = await seed('prepare');
   const second = await seed('prepare-next');
   const { resume } = await saveResume(resumeText);
   await rank(resume.id, [id, second]);
   await success(call(`/api/job-listings/${encodeURIComponent(id)}`));
-  assert.deepEqual(await success(call(base, { listingId: id })), { outcome: 'domain_required' });
-  assert.equal((await call(base, { listingId: id, domain: 'acme.test' }, { headers: { Origin: 'https://untrusted.test' } })).status, 403);
+  assert.equal((await call(base, { listingId: id }, { headers: { Origin: 'https://untrusted.test' } })).status, 403);
   assert.equal((await call(base, undefined, { origin: 'https://private.test', env: { OPERATOR_ORIGIN: 'https://private.test' } })).status, 403);
+  assert.deepEqual(cases.lookups, []);
+  const created = await prepare(id, { env: {
+    JOB_OUTREACH_LOOKUP_ENABLED: undefined, MONID_API_KEY: undefined, GMAIL_SEND_REFRESH_TOKEN: undefined,
+  } });
+  assert.equal(created.status, 'draft');
+  assert.equal(created.contact, null);
+  assert.equal(created.domain, null);
+  assert.equal(created.subject, draft.subject);
+  assert.deepEqual(await view(id), created);
+  assert.equal((await call(at(id, 'approve'), approval(created))).status, 409);
+  assert.deepEqual(cases.lookups, []);
+  assert.equal(cases.oauthCalls, 0);
+  assert.equal(cases.sends.length, 0);
+  assert.equal(cases.draftRequests.length, 1);
+  for (const privateText of [recipient, 'private@example.test', 'pottery and chess']) assert.ok(!cases.draftRequests[0].includes(privateText));
+  assert.deepEqual(await prepare(id), created);
+  assert.equal(cases.draftRequests.length, 1);
+  const edited = await edit(created, { ...draft, subject: 'Edited before finding a recipient' });
+  assert.deepEqual(await view(id), edited);
+  assert.equal((await attachContact(edited, 'acme.test', { env: { JOB_OUTREACH_LOOKUP_ENABLED: undefined } })).outcome, 'unavailable');
   assert.deepEqual(cases.lookups, []);
   for (const failure of ['missing', 'wrong-employer', 'wrong-domain', 'unverified', 'personal', 'quota']) {
     cases.contact = failure;
     const start = cases.lookups.length;
-    const result = await call(base, { listingId: id, domain: failure === 'personal' ? 'gmail.com' : 'acme.test' });
-    assert.ok(result.status === 429 || (await result.json()).outcome === 'unavailable', failure);
+    const result = await attachContact(edited, failure === 'personal' ? 'gmail.com' : 'acme.test');
+    assert.equal(result.outcome, 'unavailable', failure);
     if (failure === 'quota') assert.equal(cases.lookups.length - start, 1);
-    assert.equal(await view(id), undefined);
+    assert.deepEqual(await view(id), edited);
   }
   cases.contact = 'valid';
-  const created = await prepare(id);
-  assert.equal(created.contact.email, recipient);
-  assert.equal(created.status, 'draft');
-  assert.deepEqual(await view(id), created);
+  const added = await attachContact(edited);
+  assert.equal(added.outcome, 'ready');
+  const addressed = added.item;
+  assert.equal(addressed.contact.email, recipient);
+  assert.equal(addressed.subject, edited.subject);
+  assert.equal(addressed.body, edited.body);
   assert.equal(cases.draftRequests.length, 1);
-  assert.equal(created.subject, draft.subject);
-  for (const privateText of [recipient, 'private@example.test', 'pottery and chess']) assert.ok(!cases.draftRequests[0].includes(privateText));
-  const count = cases.lookups.length;
-  assert.deepEqual(await prepare(id), created);
-  assert.equal(cases.lookups.length, count);
   const manual = await prepare(second, { env: { OPENAI_API_KEY: undefined } });
-  assert.equal(manual.domain, created.domain);
+  assert.equal(manual.domain, null);
   assert.equal(manual.subject, '');
   assert.match(manual.notice, /draft|write/i);
+  assert.equal((await edit(manual)).notice, null);
   assert.notEqual(manual.listingId, created.listingId);
   const changed = await saveResume(`${resumeText}\nRevised.`);
-  assert.equal((await call(at(id, 'approve'), approval(created))).status, 409);
-  assert.equal((await success(call(base, { listingId: await seed('unranked'), domain: 'acme.test' }))).outcome, 'unavailable');
+  assert.equal((await call(at(id, 'approve'), approval(addressed))).status, 409);
+  assert.equal((await success(call(base, { listingId: await seed('unranked') }))).outcome, 'unavailable');
   await rank(changed.resume.id, [id]);
-  assert.equal((await call(at(id, 'approve'), approval(created))).status, 409);
-  const reviewed = await edit(created);
+  assert.equal((await call(at(id, 'approve'), approval(addressed))).status, 409);
+  const reviewed = await edit(addressed);
   cases.failOAuth = true;
   assert.equal((await call(at(id, 'approve'), approval(reviewed))).status, 503);
   assert.equal((await view(id)).status, 'draft');
@@ -184,7 +209,7 @@ test('approval is exact, at one future instant, and one claim wins against cance
   const ids = await Promise.all(['cancel-first', 'claim-first'].map(key => seed(key)));
   const { resume } = await saveResume(resumeText);
   await rank(resume.id, ids);
-  const [first, second] = await Promise.all(ids.map(async id => edit(await prepare(id))));
+  const [first, second] = await Promise.all(ids.map(async id => edit(await addressedDraft(id))));
   const one = approval(first);
   const path = at(first.listingId, 'approve');
   const [left, right] = await Promise.all([success(call(path, one)), success(call(path, one))]);
@@ -231,7 +256,7 @@ test('uncertain and interrupted sends never retry; obsolete or rejected approval
   await rank(resume.id, ids);
   const sendAt = Math.ceil((Date.now() + 120_000) / 60_000) * 60_000;
   for (const [index, id] of ids.entries()) {
-    const item = await edit(await prepare(id));
+    const item = await edit(await addressedDraft(id));
     await success(call(at(id, 'approve'), approval(item, sendAt + index * 3_600_000)));
   }
   cases.send = () => Response.json({});

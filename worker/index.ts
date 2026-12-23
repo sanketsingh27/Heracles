@@ -95,7 +95,7 @@ function requestFailure(request: Request, env: IntegrationEnv, error: unknown) {
   const method = /^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)$/.test(request.method) ? request.method : 'other';
   const databaseError = error instanceof Error && error.message.startsWith('D1_ERROR:');
   const missingOutreach = operation === 'job-outreach' && databaseError &&
-    /^D1_ERROR: no such table: job_outreach(?=:|$)/.test(error.message);
+    /^D1_ERROR: (?:no such table: job_outreach|NOT NULL constraint failed: job_outreach\.domain)(?=:|$)/.test(error.message);
   const status = error instanceof ApiError ? error.status : missingOutreach ? 503 : 500;
   const errorId = crypto.randomUUID();
   const source = error instanceof Error ? error.stack?.replace(`${error.name}: ${error.message}`, '')
@@ -106,7 +106,7 @@ function requestFailure(request: Request, env: IntegrationEnv, error: unknown) {
   });
 
   const message = error instanceof ApiError ? error.message : missingOutreach
-    ? `Outreach is not set up in the database. Apply the D1 migrations${localWorkspace(url, env) ? ' (0012_job_outreach.sql)' : ''}.`
+    ? 'The Outreach database schema is out of date. Apply the D1 migrations.'
     : 'Heracles could not complete this request.';
   return json({ error: message, errorId }, status);
 }

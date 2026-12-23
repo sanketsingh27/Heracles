@@ -11,8 +11,9 @@ export const outreachDraft = z.object({
   subject: z.string().max(200).refine(value => !/[\x00-\x1f\x7f]/.test(value), 'Use one line for the subject.'),
   body: z.string().max(12_000),
 });
-export const prepareOutreachInput = z.object({ listingId, domain: outreachDomain.optional() }).strict();
+export const prepareOutreachInput = z.object({ listingId }).strict();
 export const outreachRevision = z.object({ revision: z.uuid() }).strict();
+export const outreachContactInput = outreachRevision.extend({ domain: outreachDomain });
 export const editOutreachInput = outreachRevision.extend(outreachDraft.shape).strict();
 export const outreachWallTime = z.object({
   date: z.iso.date(), time: z.iso.time({ precision: -1 }), zone: z.string().trim().min(1).max(100),
@@ -29,12 +30,12 @@ const item = z.object({
   listingId,
   jobTitle: z.string(),
   company: z.string(),
-  domain: outreachDomain,
+  domain: outreachDomain.nullable(),
   applyUrl: z.string().nullable(),
-  contact,
+  contact: contact.nullable(),
   notice: z.string().nullable(),
 });
-const approved = item.extend({ approval: outreachApproval });
+const approved = item.extend({ approval: outreachApproval, contact, domain: outreachDomain });
 export const outreachItem = z.discriminatedUnion('status', [
   item.extend({ status: z.enum(['draft', 'cancelled']), approval: z.null() }),
   approved.extend({ status: z.enum(['scheduled', 'sending']) }),
@@ -43,10 +44,9 @@ export const outreachItem = z.discriminatedUnion('status', [
   approved.extend({ status: z.literal('sent'), sentAt: z.number().int(), gmailId: z.string().min(1) }),
   approved.extend({ status: z.literal('confirmed'), confirmedAt: z.number().int() }),
 ]);
-export const outreachList = z.object({ sender: outreachAddress.nullable(), items: z.array(outreachItem) });
-export const prepareOutreachResponse = z.discriminatedUnion('outcome', [
+export const outreachList = z.object({ sender: outreachAddress.nullable(), lookupEnabled: z.boolean(), items: z.array(outreachItem) });
+export const outreachResult = z.discriminatedUnion('outcome', [
   z.object({ outcome: z.literal('ready'), item: outreachItem }),
-  z.object({ outcome: z.literal('domain_required') }),
   z.object({ outcome: z.literal('unavailable'), message: z.string() }),
 ]);
 

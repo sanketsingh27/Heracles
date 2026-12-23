@@ -1,15 +1,16 @@
 import { z } from 'zod';
-import { editOutreachInput, outreachApproval, outreachItem, outreachList, outreachRevision, prepareOutreachInput, prepareOutreachResponse, type Approval } from '../shared/job-outreach';
+import { editOutreachInput, outreachApproval, outreachContactInput, outreachItem, outreachList, outreachRevision, prepareOutreachInput, outreachResult, type Approval } from '../shared/job-outreach';
 import { outreachTimes } from '../shared/job-outreach-time';
 import type { IntegrationEnv } from './env';
 import { outreachSender, authorizeOutreachSender } from './gmail';
 import { ApiError, json, readBody } from './http';
 import { currentOutreachFit, outreachFitGuard } from './job-fit';
 import { prepareOutreach } from './job-outreach-prepare';
+import { findOutreachContact } from './monid';
 
 const rowSchema = z.object({
-  listing_id: z.string(), job_title: z.string(), company: z.string(), domain: z.string(), apply_url: z.string().nullable(),
-  contact_json: z.string(), recipient: z.string(), revision: z.string(), subject: z.string(), body: z.string(), notice: z.string().nullable(),
+  listing_id: z.string(), job_title: z.string(), company: z.string(), domain: z.string().nullable(), apply_url: z.string().nullable(),
+  contact_json: z.string().nullable(), recipient: z.string().nullable(), revision: z.string(), subject: z.string(), body: z.string(), notice: z.string().nullable(),
   status: z.string(), approval_json: z.string().nullable(), send_at: z.number().nullable(), fit_resume_id: z.string(), fit_input_digest: z.string(),
   claim_at: z.number().nullable(), sent_at: z.number().nullable(), gmail_id: z.string().nullable(), confirmed_at: z.number().nullable(), reason: z.string().nullable(),
 });
@@ -19,7 +20,7 @@ function item(value: unknown) {
   const row = rowSchema.parse(value);
   return outreachItem.parse({
     listingId: row.listing_id, jobTitle: row.job_title, company: row.company, domain: row.domain, applyUrl: row.apply_url,
-    contact: JSON.parse(row.contact_json), revision: row.revision, subject: row.subject, body: row.body, notice: row.notice,
+    contact: row.contact_json === null ? null : JSON.parse(row.contact_json), revision: row.revision, subject: row.subject, body: row.body, notice: row.notice,
     status: row.status, approval: row.approval_json === null ? null : JSON.parse(row.approval_json),
     reason: row.reason, sentAt: row.sent_at, gmailId: row.gmail_id, confirmedAt: row.confirmed_at,
   });
@@ -44,29 +45,60 @@ function sameApproval(row: Row, approval: Approval) {
 async function prepare(request: Request, env: IntegrationEnv) {
   const input = parse(prepareOutreachInput, await readBody(request));
   const existing = await find(env.DB, input.listingId);
-  if (existing) return json(prepareOutreachResponse.parse({ outcome: 'ready', item: item(existing) }));
+  if (existing) return json(outreachResult.parse({ outcome: 'ready', item: item(existing) }));
   const fit = await currentOutreachFit(env.DB, input.listingId);
   if (!fit) return json({ outcome: 'unavailable', message: 'This job no longer has a current strong fit.' });
-  if (!input.domain) return json({ outcome: 'domain_required' });
-  const prepared = await prepareOutreach(env, { fit, domain: input.domain });
-  if (prepared.outcome === 'unavailable') return json(prepareOutreachResponse.parse(prepared));
+  const prepared = await prepareOutreach(env, { fit });
   const guard = outreachFitGuard(fit);
   const inserted = await env.DB.prepare(`INSERT INTO job_outreach
     (listing_id, job_title, company, domain, apply_url, contact_json, recipient, revision, subject, body, notice, status, fit_resume_id, fit_input_digest)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ? WHERE ${guard.sql}
+    SELECT ?, ?, ?, NULL, ?, NULL, NULL, ?, ?, ?, ?, 'draft', ?, ? WHERE ${guard.sql}
     ON CONFLICT(listing_id) DO NOTHING RETURNING *`).bind(
-      input.listingId, fit.listing.title, fit.listing.company ?? '', input.domain, fit.listing.applyUrl,
-      JSON.stringify(prepared.contact), prepared.contact.email, crypto.randomUUID(), prepared.subject, prepared.body, prepared.notice,
+      input.listingId, fit.listing.title, fit.listing.company ?? '', fit.listing.applyUrl,
+      crypto.randomUUID(), prepared.subject, prepared.body, prepared.notice,
       fit.resumeId, fit.inputDigest, ...guard.bindings,
     ).first();
   const row = inserted ?? await find(env.DB, input.listingId);
   if (!row) return json({ outcome: 'unavailable', message: 'This job no longer has a current strong fit.' });
-  return json(prepareOutreachResponse.parse({ outcome: 'ready', item: item(row) }));
+  return json(outreachResult.parse({ outcome: 'ready', item: item(row) }));
+}
+
+async function contact(request: Request, env: IntegrationEnv, listingId: string) {
+  const input = parse(outreachContactInput, await readBody(request));
+  const row = await find(env.DB, listingId);
+  if (!row) throw new ApiError(404, 'Outreach not found.');
+  if (row.revision !== input.revision || row.status !== 'draft' || row.contact_json !== null || row.recipient !== null || row.domain !== null) {
+    throw new ApiError(409, 'This draft has changed. Refresh and review it again.');
+  }
+  const fit = await currentOutreachFit(env.DB, listingId);
+  if (!fit || fit.listing.company !== row.company || fit.resumeId !== row.fit_resume_id || fit.inputDigest !== row.fit_input_digest) {
+    return json(outreachResult.parse({ outcome: 'unavailable', message: 'This job no longer has a current strong fit.' }));
+  }
+  if (env.JOB_OUTREACH_LOOKUP_ENABLED !== '1' || !env.MONID_API_KEY?.trim()) {
+    return json(outreachResult.parse({ outcome: 'unavailable', message: 'Contact lookup is not enabled.' }));
+  }
+  if (!row.company.trim()) return json(outreachResult.parse({ outcome: 'unavailable', message: 'This listing has no employer name for contact verification.' }));
+  let found;
+  try {
+    found = await findOutreachContact(env.MONID_API_KEY.trim(), row.company, input.domain, fit.listing.title, fit.listing.location);
+  } catch (error) {
+    return json(outreachResult.parse({ outcome: 'unavailable', message: error instanceof ApiError ? error.message : 'Contact lookup failed. Try again.' }));
+  }
+  if (!found) return json(outreachResult.parse({ outcome: 'unavailable', message: 'No verified work contact was found for this employer and domain.' }));
+  const guard = outreachFitGuard(fit);
+  const updated = await env.DB.prepare(`UPDATE job_outreach SET domain = ?, contact_json = ?, recipient = ?, revision = ?
+    WHERE listing_id = ? AND revision = ? AND status = 'draft' AND contact_json IS NULL AND recipient IS NULL AND domain IS NULL
+    AND company = ? AND fit_resume_id = ? AND fit_input_digest = ? AND ${guard.sql} RETURNING *`)
+    .bind(input.domain, JSON.stringify(found), found.email, crypto.randomUUID(), listingId, input.revision,
+      row.company, fit.resumeId, fit.inputDigest, ...guard.bindings).first();
+  if (!updated) throw new ApiError(409, 'This draft or its eligibility changed. Review it again.');
+  return json(outreachResult.parse({ outcome: 'ready', item: item(updated) }));
 }
 
 async function approve(env: IntegrationEnv, row: Row, approval: Approval) {
   if (sameApproval(row, approval)) return json(item(row));
   if (row.revision !== approval.revision || row.status !== 'draft') throw new ApiError(409, 'This draft has changed. Review it again.');
+  if (!row.contact_json || !row.recipient || !row.domain) throw new ApiError(409, 'Find a verified recipient before approving.');
   if (approval.subject !== row.subject || approval.body !== row.body || approval.recipient !== row.recipient ||
       !approval.subject.trim() || !approval.body.trim()) throw new ApiError(409, 'Review the saved draft and recipient before approving.');
   const sender = outreachSender(env);
@@ -116,10 +148,11 @@ async function mutate(request: Request, env: IntegrationEnv, listingId: string, 
     const guard = fit ? outreachFitGuard(fit) : null;
     const updatedFit = guard ? `, fit_resume_id = ?, fit_input_digest = ?` : '';
     updated = await env.DB.prepare(`UPDATE job_outreach SET subject = ?, body = ?, revision = ?,
+      notice = CASE WHEN ? THEN NULL ELSE notice END,
       status = 'draft', approval_json = NULL, send_at = NULL, claim_at = NULL, reason = NULL${updatedFit}
       WHERE listing_id = ? AND revision = ? AND status IN ('draft', 'scheduled', 'cancelled', 'blocked')
       ${guard ? `AND ${guard.sql}` : ''} RETURNING *`)
-      .bind(draft.subject, draft.body, crypto.randomUUID(), ...(fit ? [fit.resumeId, fit.inputDigest] : []),
+      .bind(draft.subject, draft.body, crypto.randomUUID(), draft.subject.trim() && draft.body.trim() ? 1 : 0, ...(fit ? [fit.resumeId, fit.inputDigest] : []),
         listingId, revision, ...(guard?.bindings ?? [])).first();
   } else if (action === 'cancel') {
     updated = await env.DB.prepare(`UPDATE job_outreach SET status = 'cancelled', revision = ?,
@@ -147,15 +180,15 @@ export async function outreachRoute(request: Request, env: IntegrationEnv, pathn
   if (pathname === '/api/job-outreach') {
     if (request.method === 'GET') {
       const rows = await env.DB.prepare('SELECT * FROM job_outreach ORDER BY CASE WHEN status = \'scheduled\' THEN 0 ELSE 1 END, send_at, listing_id').all();
-      return json(outreachList.parse({ sender: outreachSender(env), items: rows.results.map(item) }));
+      return json(outreachList.parse({ sender: outreachSender(env), lookupEnabled: env.JOB_OUTREACH_LOOKUP_ENABLED === '1' && !!env.MONID_API_KEY?.trim(), items: rows.results.map(item) }));
     }
     if (request.method === 'POST') return prepare(request, env);
     throw new ApiError(405, 'Method not allowed.');
   }
-  const match = /^\/api\/job-outreach\/([^/]+)\/(edit|approve|cancel|discard|confirm-sent)$/.exec(pathname);
+  const match = /^\/api\/job-outreach\/([^/]+)\/(edit|approve|cancel|discard|confirm-sent|contact)$/.exec(pathname);
   if (!match) throw new ApiError(404, 'Route not found.');
   if (request.method !== 'POST') throw new ApiError(405, 'Method not allowed.');
   let listingId: string;
   try { listingId = decodeURIComponent(match[1]); } catch { throw new ApiError(400, 'Invalid listing ID.'); }
-  return mutate(request, env, listingId, match[2]);
+  return match[2] === 'contact' ? contact(request, env, listingId) : mutate(request, env, listingId, match[2]);
 }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 import { Button } from '@/components/base/buttons/button';
 import { Drawer, DrawerBody, DrawerHeader } from '@/components/base/drawer/drawer';
-import { outreachItem, outreachList, type OutreachItem, type OutreachSchedule } from '../shared/job-outreach';
+import { outreachContactInput, outreachItem, outreachList, outreachResult, type OutreachItem, type OutreachSchedule } from '../shared/job-outreach';
 import { outreachTimes } from '../shared/job-outreach-time';
 import { postJson, readJson } from './api';
 import './jobs-board.css';
@@ -33,9 +33,10 @@ function safeLink(value: string | null) {
   return url && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : null;
 }
 
-function Review({ item, sender, items, busy, onMutation }: {
-  item: OutreachItem; sender: string | null; items: OutreachItem[]; busy: boolean;
+function Review({ item, sender, items, busy, lookupEnabled, onMutation, onContact }: {
+  item: OutreachItem; sender: string | null; items: OutreachItem[]; busy: boolean; lookupEnabled: boolean;
   onMutation: (action: string, body: unknown, message: string) => Promise<void>;
+  onContact: (input: z.infer<typeof outreachContactInput>) => Promise<void>;
 }) {
   const [subject, setSubject] = useState(item.subject);
   const [body, setBody] = useState(item.body);
@@ -47,14 +48,17 @@ function Review({ item, sender, items, busy, onMutation }: {
   const [validation, setValidation] = useState('');
   const candidates = useMemo(() => outreachTimes({ date, time, zone }), [date, time, zone]);
   const [confirmedInGmail, setConfirmedInGmail] = useState(false);
+  const [domain, setDomain] = useState('');
+  const [officialDomain, setOfficialDomain] = useState(false);
   const schedule = candidates.length === 1 ? candidates[0] : candidates.find(candidate => candidate.offsetMinutes === offset);
   const dirty = subject !== item.subject || body !== item.body;
-  const history = items.filter(other => other.listingId !== item.listingId && other.contact.email.toLowerCase() === item.contact.email.toLowerCase() && ['scheduled', 'sent', 'confirmed'].includes(other.status))
-    .sort((a, b) => (a.approval?.schedule.sendAt ?? 0) - (b.approval?.schedule.sendAt ?? 0));
+  const history = item.contact ? items.filter(other => other.listingId !== item.listingId && other.contact?.email.toLowerCase() === item.contact?.email.toLowerCase() && ['scheduled', 'sent', 'confirmed'].includes(other.status))
+    .sort((a, b) => (a.approval?.schedule.sendAt ?? 0) - (b.approval?.schedule.sendAt ?? 0)) : [];
   const apply = safeLink(item.applyUrl);
   const canDraft = item.status === 'draft';
 
   function approve() {
+    if (!item.contact) return;
     if (dirty) { setValidation('Save your draft before approving it.'); return; }
     if (!sender) { setValidation('Connect the send-only Gmail account, then close this review and refresh statuses.'); return; }
     if (!subject.trim() || !body.trim()) { setValidation('Enter a subject and message before approval.'); return; }
@@ -67,30 +71,32 @@ function Review({ item, sender, items, busy, onMutation }: {
   return <>
     <dl className="jobs-facts">
       <div><dt>Status</dt><dd>{labels[item.status]}</dd></div>
-      <div><dt>Official domain</dt><dd>{item.domain}</dd></div>
-      <div><dt>Contact</dt><dd>{item.contact.name}, {item.contact.role}</dd></div>
-      <div><dt>Verified address</dt><dd>{item.contact.email}</dd></div>
-      <div><dt>Verified on</dt><dd><time dateTime={item.contact.verifiedAt}>{item.contact.verifiedAt.slice(0, 10)}</time></dd></div>
-      <div><dt>Profile</dt><dd><a href={item.contact.profileUrl} target="_blank" rel="noopener noreferrer">View LinkedIn profile (opens in a new tab)</a></dd></div>
+      {item.domain && <div><dt>Official domain</dt><dd>{item.domain}</dd></div>}
+      {item.contact && <>
+        <div><dt>Contact</dt><dd>{item.contact.name}, {item.contact.role}</dd></div>
+        <div><dt>Verified address</dt><dd>{item.contact.email}</dd></div>
+        <div><dt>Verified on</dt><dd><time dateTime={item.contact.verifiedAt}>{item.contact.verifiedAt.slice(0, 10)}</time></dd></div>
+        <div><dt>Profile</dt><dd><a href={item.contact.profileUrl} target="_blank" rel="noopener noreferrer">View LinkedIn profile (opens in a new tab)</a></dd></div>
+      </>}
       {apply && <div><dt>Job</dt><dd><a href={apply} target="_blank" rel="noopener noreferrer">Apply (opens in a new tab)</a></dd></div>}
-      <div><dt>Sender</dt><dd>{item.approval?.sender ?? sender ?? 'Not configured'}</dd></div>
-      <div><dt>Recipient</dt><dd>{item.approval?.recipient ?? item.contact.email}</dd></div>
+      {item.contact && <div><dt>Sender</dt><dd>{item.approval?.sender ?? sender ?? 'Not configured'}</dd></div>}
+      <div><dt>Recipient</dt><dd>{item.approval?.recipient ?? item.contact?.email ?? 'No recipient'}</dd></div>
       {item.approval && <div><dt>Approved time</dt><dd>{scheduleLabel(item.approval.schedule)}</dd></div>}
       {outcomeTime(item) && <div><dt>{item.status === 'sent' ? 'Sent' : 'Confirmed'}</dt><dd>{outcomeTime(item)}</dd></div>}
     </dl>
     {item.notice && <p>{item.notice}</p>}
     {'reason' in item && <p>{item.reason}</p>}
-    <section aria-labelledby="outreach-history-heading">
+    {item.contact && <section aria-labelledby="outreach-history-heading">
       <h3 id="outreach-history-heading">Other outreach to this address</h3>
       {history.length === 0 ? <p>No other scheduled or confirmed outreach.</p> : <ul className="outreach-history">{history.map(other => <li key={other.listingId}>
         <strong>{other.jobTitle}</strong> · {other.company} ({other.domain}) · {labels[other.status]} · {outcomeTime(other) ?? (other.approval && scheduleLabel(other.approval.schedule))}
       </li>)}</ul>}
-    </section>
+    </section>}
     <section className="outreach-message" aria-labelledby="outreach-message-heading">
       <h3 id="outreach-message-heading">Message</h3>
       {editing ? <>
-        <label className="jobs-native-field">Subject<input className="jobs-native-input outreach-input" value={subject} maxLength={200} onChange={event => setSubject(event.target.value)} /></label>
-        <label className="jobs-native-field">Body<textarea className="jobs-native-input outreach-input" rows={9} maxLength={12000} value={body} onChange={event => setBody(event.target.value)} /></label>
+        <label className="jobs-native-field">Subject<input className="jobs-native-input outreach-input" value={subject} maxLength={200} disabled={busy} onChange={event => setSubject(event.target.value)} /></label>
+        <label className="jobs-native-field">Body<textarea className="jobs-native-input outreach-input" rows={9} maxLength={12000} value={body} disabled={busy} onChange={event => setBody(event.target.value)} /></label>
         <div className="jobs-actions">
           <Button disabled={busy} onClick={() => { setValidation(''); void onMutation('edit', { revision: item.revision, subject, body }, 'Draft saved.'); }}>Save draft</Button>
           <Button variant="secondary" disabled={busy} onClick={() => { setSubject(item.subject); setBody(item.body); setEditing(false); setValidation(''); }}>Discard changes</Button>
@@ -102,7 +108,22 @@ function Review({ item, sender, items, busy, onMutation }: {
         {item.status === 'scheduled' && <p>Saving an edit removes the current approval.</p>}
       </>}
     </section>
-    {canDraft && <section className="outreach-message" aria-labelledby="outreach-schedule-heading">
+    {canDraft && !item.contact && lookupEnabled && <form className="outreach-message" onSubmit={event => {
+      event.preventDefault();
+      if (dirty) { setValidation('Save your draft before finding a contact.'); return; }
+      if (!officialDomain) { setValidation('Confirm this is the official employer domain, not a job board.'); return; }
+      const input = outreachContactInput.safeParse({ revision: item.revision, domain });
+      if (!input.success) { setValidation(input.error.issues[0]?.message ?? 'Enter a valid employer domain.'); return; }
+      setValidation('');
+      void onContact(input.data);
+    }}>
+      <h3>Find a recipient</h3>
+      <label className="jobs-native-field">Official employer domain<input className="jobs-native-input outreach-input" value={domain} onChange={event => { setDomain(event.target.value); setOfficialDomain(false); }} placeholder="example.com" /></label>
+      <label className="outreach-radio"><input type="checkbox" checked={officialDomain} onChange={event => setOfficialDomain(event.target.checked)} />I confirm this is the official employer domain, not a job board.</label>
+      {dirty && <p>Save your draft before finding a contact.</p>}
+      <Button type="submit" disabled={busy || dirty}>Find contact</Button>
+    </form>}
+    {canDraft && item.contact && <section className="outreach-message" aria-labelledby="outreach-schedule-heading">
       <h3 id="outreach-schedule-heading">Schedule</h3>
       <label className="jobs-native-field">Date<input className="jobs-native-input outreach-input" type="date" value={date} onChange={event => { setDate(event.target.value); setOffset(null); }} /></label>
       <label className="jobs-native-field">Time<input className="jobs-native-input outreach-input" type="time" value={time} onChange={event => { setTime(event.target.value); setOffset(null); }} /></label>
@@ -115,6 +136,10 @@ function Review({ item, sender, items, busy, onMutation }: {
         <Button variant="secondary" disabled={busy} onClick={() => void onMutation('discard', { revision: item.revision }, 'Draft discarded.')}>Discard draft</Button>
       </div>
     </section>}
+    {canDraft && !item.contact && <>
+      <p className="jobs-error" role="alert">{validation}</p>
+      <Button variant="secondary" disabled={busy} onClick={() => void onMutation('discard', { revision: item.revision }, 'Draft discarded.')}>Discard draft</Button>
+    </>}
     {item.status === 'scheduled' && <Button variant="secondary" disabled={busy} onClick={() => void onMutation('cancel', { revision: item.revision }, 'Schedule cancelled.')}>Cancel schedule</Button>}
     {item.status === 'sending' && <p>This message is being sent and cannot be edited or cancelled.</p>}
     {item.status === 'needs_review' && <section className="outreach-message">
@@ -174,11 +199,27 @@ export function OutreachBoard({ selectedListingId }: { selectedListingId: string
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not update outreach.'); setStatus(''); }
     finally { setBusy(false); }
   }
+  async function findContact(input: z.infer<typeof outreachContactInput>) {
+    if (!item) return;
+    setBusy(true); setError(''); setStatus('Finding a contact…');
+    try {
+      const result = await postJson(`/api/job-outreach/${encodeURIComponent(item.listingId)}/contact`, outreachResult, input);
+      if (result.outcome === 'unavailable') {
+        setError(result.message);
+        setStatus('');
+      } else {
+        setData(current => current && { ...current, items: current.items.map(row => row.listingId === item.listingId ? result.item : row) });
+        setStatus('Contact found.');
+      }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not find a contact.'); setStatus(''); }
+    finally { setBusy(false); }
+  }
   const groups = new Map<string, OutreachItem[]>();
   for (const row of data?.items ?? []) {
-    const group = groups.get(row.domain);
+    const key = row.contact && row.domain ? row.domain : '';
+    const group = groups.get(key);
     if (group) group.push(row);
-    else groups.set(row.domain, [row]);
+    else groups.set(key, [row]);
   }
   const earliest = (rows: OutreachItem[]) => rows.reduce((time, row) =>
     row.status === 'scheduled' ? Math.min(time, row.approval.schedule.sendAt) : time, Infinity);
@@ -193,7 +234,7 @@ export function OutreachBoard({ selectedListingId }: { selectedListingId: string
     {data && data.items.length === 0 && <div className="jobs-panel jobs-empty"><p>No outreach yet.</p><a href="#jobs">Go to Jobs</a></div>}
     {selectedListingId && data && !item && <p>No outreach record found for this job. <a href="#outreach">Return to Outreach</a></p>}
     {sortedGroups.map(([domain, rows]) => <section className="jobs-panel" key={domain}>
-      <div className="jobs-results-header"><h2>{rows[0].company}</h2><span>{domain}</span></div>
+      <div className="jobs-results-header"><h2>{domain ? rows[0].company : 'Without a recipient'}</h2>{domain && <span>{domain}</span>}</div>
       <ul className="jobs-list">
         {rows.sort((a, b) => (a.status === 'scheduled' ? a.approval.schedule.sendAt : Infinity) -
           (b.status === 'scheduled' ? b.approval.schedule.sendAt : Infinity) || a.jobTitle.localeCompare(b.jobTitle)).map(row =>
@@ -202,7 +243,7 @@ export function OutreachBoard({ selectedListingId }: { selectedListingId: string
               trigger.current = event.currentTarget;
               window.location.hash = `outreach/${encodeURIComponent(row.listingId)}`;
             }}>
-              <span className="jobs-result-primary"><span className="jobs-title">{row.jobTitle}</span><span>{row.contact.email}</span></span>
+              <span className="jobs-result-primary"><span className="jobs-title">{row.jobTitle}</span><span>{row.company} · {row.contact?.email ?? 'No recipient'}</span></span>
               <span>{labels[row.status]}</span>
               {row.approval && ['scheduled', 'sent', 'confirmed'].includes(row.status) &&
                 <span>{outcomeTime(row) ?? scheduleLabel(row.approval.schedule)}</span>}
@@ -217,7 +258,7 @@ export function OutreachBoard({ selectedListingId }: { selectedListingId: string
         <p role="status">{status}</p>
         <p role="alert" className="jobs-error">{error}</p>
         <Review key={`${item.listingId}:${item.revision}`} item={item} sender={data?.sender ?? null}
-          items={data?.items ?? []} busy={busy} onMutation={mutate} />
+          items={data?.items ?? []} busy={busy} lookupEnabled={data?.lookupEnabled ?? false} onMutation={mutate} onContact={findContact} />
       </DrawerBody>
     </Drawer>}
   </main>;

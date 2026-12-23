@@ -35,7 +35,7 @@ Signatures below describe contracts, not interfaces to scaffold before they have
 | Contacts → outreach | `findContact(company, role) → VerifiedWorkContact or NoMatch` | Look up only qualified companies. Record employer match, role, verification source, and date. Never guess an email. |
 | Artifacts → review | `createRevision(case, content) → ArtifactRevision`; `publishRevision(id) → ShareLink` | The operator approves new builds and publishing. A share link resolves only to the approved revision. A PDF attachment uses that same revision. |
 | Company-case mailbox → outreach | `saveDraft(message) → MailboxDraftRef`; `readLinkedThread(ref) → ThreadSnapshot` | Heracles creates company-case drafts. The operator sends them in Gmail. |
-| Jobs → job outreach | `prepareOutreach`, then `outreachRoute` for review and approval | One record per saved listing. Only a current strong fit can prepare or approve. The operator confirms the employer domain. |
+| Jobs → job outreach | `outreachRoute` creates drafts, finds contacts on request, and approves schedules | One draft per saved listing. Drafting needs a current strong fit, not a recipient. Approval also needs a verified recipient. |
 | Cron → Gmail | `dispatchJobOutreach` claims a due approval in D1, then invokes Gmail `users.messages.send` | Claim, edit, and cancellation compete on the same row. Only a valid Gmail message ID marks the item Sent. An uncertain attempt never retries. |
 
 D1 owns `Company`, `FundingRound`, and `Case`. A company has at most one case in this workflow. A later round can update evidence, but it cannot reset the case's decisions. Evidence, verified contacts, artifact revisions, and Gmail references belong to their case. Keep artifact approval and mailbox state separate: the draft can exist before the operator sends it, and the artifact can be revoked without changing mail history.
@@ -83,9 +83,13 @@ Heracles saves fit decisions in the private database. It reuses a decision when 
 
 Remove contact details before you save the résumé. Ranking stores no extra copy of the résumé text.
 
-### Schedule a job outreach email
+### Draft a job outreach email
 
-Open a strong-fit job, choose **Prepare outreach**, and confirm the official employer domain. Heracles uses only Monid's free lookup endpoints. Review the verified work contact in **Outreach**. The Apply link remains separate. If draft generation is unavailable, write the message yourself.
+Open a strong-fit job and choose **Draft outreach email**. Heracles saves the draft in **Outreach** without Monid or Gmail. Review and edit it there. If the model cannot produce a draft, enter the subject and body yourself.
+
+### Find a recipient and schedule a job outreach email
+
+Keep live lookup and dispatch disabled while you review draft quality. When lookup is enabled, confirm the official employer domain from the saved draft and choose **Find verified contact**. Heracles uses only Monid's free lookup endpoints. Research about individual people is not part of this step yet. The Apply link remains separate.
 
 Create a separate OAuth grant for the account in `GMAIL_FROM_EMAIL`. Request only `https://www.googleapis.com/auth/gmail.send` with offline access and store the refresh token as `GMAIL_SEND_REFRESH_TOKEN`. Do not reuse a company-case draft or read token. Verify the sender account with the controlled Gmail pilot before enabling production dispatch.
 
@@ -93,7 +97,7 @@ Choose a future local time and time zone, then review the exact sender, recipien
 
 Run `node --test tests/job-outreach.test.mjs` to verify the Worker with isolated D1 and provider fixtures. Follow the [Outreach pilot checklist](tickets/job-outreach-tickets.md#controlled-pilot) before enabling real contact lookup or dispatch.
 
-If Outreach reports that the database is not set up, run `npx wrangler d1 migrations list heracles --local`. Review the pending migrations before you apply them. Outreach needs `0012_job_outreach.sql`.
+If Outreach reports that the database is not set up, run `npx wrangler d1 migrations list heracles --local`. Review pending migrations before applying them. Drafting without a recipient requires `0013_job_outreach_draft_first.sql`.
 
 For API failures with a reference, find the same `errorId` in the `npm run dev` terminal. For a deployed Worker, start `npx wrangler tail heracles --format json --search heracles.request_failed` before the next failure. The structured record includes the operation, HTTP status, and failure category. It excludes raw errors, URLs, request headers, bodies, and provider responses.
 
