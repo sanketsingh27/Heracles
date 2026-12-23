@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
+import { Accordion, AccordionItem } from '@/components/base/accordion/accordion';
 import { Button } from '@/components/base/buttons/button';
 import { Drawer, DrawerBody, DrawerHeader } from '@/components/base/drawer/drawer';
-import { outreachContactInput, outreachItem, outreachList, outreachResult, type OutreachItem, type OutreachSchedule } from '../shared/job-outreach';
+import { Textarea } from '@/components/base/textarea/textarea';
+import { outreachContactInput, outreachInstructionLimit, outreachItem, outreachList, outreachResult, type OutreachItem, type OutreachSchedule } from '../shared/job-outreach';
 import { outreachTimes } from '../shared/job-outreach-time';
+import { jobListingDetail } from '../shared/job-listings';
 import { postJson, readJson } from './api';
 import './jobs-board.css';
 import './job-outreach.css';
@@ -33,6 +36,26 @@ function safeLink(value: string | null) {
   return url && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : null;
 }
 
+function JobDescription({ listingId }: { listingId: string }) {
+  const [description, setDescription] = useState<string | null>();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    readJson(`/api/job-listings/${encodeURIComponent(listingId)}`, jobListingDetail, { signal: controller.signal })
+      .then(listing => { if (!controller.signal.aborted) setDescription(listing.description); })
+      .catch(() => { if (!controller.signal.aborted) setDescription(null); });
+    return () => controller.abort();
+  }, [listingId]);
+
+  return <Accordion variant="separated">
+    <AccordionItem id="outreach-job-description" title="Job description">
+      {description?.trim()
+        ? <div tabIndex={0} role="region" aria-label="Saved job description" className="outreach-body max-h-64 overflow-y-auto">{description}</div>
+        : <p role="status">{description === undefined ? 'Loading job description…' : 'No saved job description is available.'}</p>}
+    </AccordionItem>
+  </Accordion>;
+}
+
 function Review({ item, sender, items, busy, lookupEnabled, onMutation, onContact }: {
   item: OutreachItem; sender: string | null; items: OutreachItem[]; busy: boolean; lookupEnabled: boolean;
   onMutation: (action: string, body: unknown, message: string) => Promise<void>;
@@ -46,6 +69,7 @@ function Review({ item, sender, items, busy, lookupEnabled, onMutation, onContac
   const [zone, setZone] = useState(item.approval?.schedule.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC');
   const [offset, setOffset] = useState<number | null>(null);
   const [validation, setValidation] = useState('');
+  const [instructions, setInstructions] = useState('');
   const candidates = useMemo(() => outreachTimes({ date, time, zone }), [date, time, zone]);
   const [confirmedInGmail, setConfirmedInGmail] = useState(false);
   const [domain, setDomain] = useState('');
@@ -108,6 +132,19 @@ function Review({ item, sender, items, busy, lookupEnabled, onMutation, onContac
         {item.status === 'scheduled' && <p>Saving an edit removes the current approval.</p>}
       </>}
     </section>
+    {canDraft && <section className="outreach-message" aria-labelledby="outreach-regenerate-heading">
+      <h3 id="outreach-regenerate-heading">Regenerate email</h3>
+      <Textarea label="Instructions (optional)" placeholder="Use a friendly tone and keep it brief."
+        hint="OpenAI receives your instructions. A new draft replaces the saved subject and body."
+        rows={2} maxLength={outreachInstructionLimit} value={instructions} onChange={setInstructions} isDisabled={busy} />
+      {dirty && <p>Save or discard your changes before regenerating.</p>}
+      <div className="jobs-actions">
+        <Button variant="secondary" disabled={busy || dirty} onClick={() => {
+          setValidation('');
+          void onMutation('regenerate', { revision: item.revision, instructions: instructions.trim() || undefined }, 'Email regenerated.');
+        }}>Regenerate email</Button>
+      </div>
+    </section>}
     {canDraft && !item.contact && lookupEnabled && <form className="outreach-message" onSubmit={event => {
       event.preventDefault();
       if (dirty) { setValidation('Save your draft before finding a contact.'); return; }
@@ -190,7 +227,7 @@ export function OutreachBoard({ selectedListingId }: { selectedListingId: string
   async function mutate(action: string, body: unknown, message: string) {
     if (!item) return;
     reviewHeading.current?.focus();
-    setBusy(true); setError(''); setStatus('Saving outreach…');
+    setBusy(true); setError(''); setStatus(action === 'regenerate' ? 'Regenerating email…' : 'Saving outreach…');
     try {
       const result = await postJson(`/api/job-outreach/${encodeURIComponent(item.listingId)}/${action}`, action === 'discard' ? outreachItem.nullable() : outreachItem, body);
       setData(current => current && { ...current, items: result ? current.items.map(row => row.listingId === item.listingId ? result : row) : current.items.filter(row => row.listingId !== item.listingId) });
@@ -257,6 +294,7 @@ export function OutreachBoard({ selectedListingId }: { selectedListingId: string
       <DrawerBody className="jobs-drawer-body outreach-drawer">
         <p role="status">{status}</p>
         <p role="alert" className="jobs-error">{error}</p>
+        <JobDescription key={item.listingId} listingId={item.listingId} />
         <Review key={`${item.listingId}:${item.revision}`} item={item} sender={data?.sender ?? null}
           items={data?.items ?? []} busy={busy} lookupEnabled={data?.lookupEnabled ?? false} onMutation={mutate} onContact={findContact} />
       </DrawerBody>

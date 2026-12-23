@@ -15,6 +15,10 @@ export const prepareOutreachInput = z.object({ listingId }).strict();
 export const outreachRevision = z.object({ revision: z.uuid() }).strict();
 export const outreachContactInput = outreachRevision.extend({ domain: outreachDomain });
 export const editOutreachInput = outreachRevision.extend(outreachDraft.shape).strict();
+export const outreachInstructionLimit = 1000;
+export const regenerateOutreachInput = outreachRevision.extend({
+  instructions: z.string().trim().max(outreachInstructionLimit).optional(),
+});
 export const outreachWallTime = z.object({
   date: z.iso.date(), time: z.iso.time({ precision: -1 }), zone: z.string().trim().min(1).max(100),
 });

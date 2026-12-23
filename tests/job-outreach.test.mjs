@@ -58,7 +58,7 @@ async function seed(suffix, overrides = {}) {
 }
 
 function providers(t) {
-  const cases = { contact: 'valid', sends: [], lookups: [], draftRequests: [], oauthCalls: 0, failOAuth: false, send: () => Response.json({ id: 'mail-accepted' }) };
+  const cases = { contact: 'valid', sends: [], lookups: [], draftRequests: [], oauthCalls: 0, failOAuth: false, generate: () => draft, send: () => Response.json({ id: 'mail-accepted' }) };
   const completed = (output, httpStatus = 200) => Response.json({ runId: 'fixture', status: 'COMPLETED', providerResponse: { httpStatus }, output });
   const fetch = globalThis.fetch;
   t.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -70,7 +70,8 @@ function providers(t) {
         result = { judgments: listings.map(({ index }) => ({ index, decision: 'strong', reason: 'Platform engineering evidence matches.' })) };
       } else {
         cases.draftRequests.push(init.body);
-        result = draft;
+        result = await cases.generate();
+        if (result instanceof Response) return result;
       }
       return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(result) }] }] });
     }
@@ -220,6 +221,64 @@ test('a strong fit outside the drafting skill list still gets a reviewable email
   assert.doesNotMatch(created.body, /Kafka|built|operated|experience/i);
   assert.equal(cases.draftRequests.length, 0);
   assert.deepEqual(await view(id), created);
+});
+
+test('legacy blank drafts recover and regeneration preserves saved work', { timeout: 5_000 }, async t => {
+  const cases = providers(t);
+  const id = await seed('legacy-no-skills', {
+    title: 'Streaming Platform Engineer',
+    description: 'Build and operate event pipelines using Kafka Streams.',
+  });
+  const privateResume = 'Private Person, private@example.test. Built and operated event pipelines using Kafka Streams.';
+  const { resume } = await saveResume(privateResume);
+  await rank(resume.id, [id]);
+  const original = await prepare(id);
+  const legacyNotice = 'No matching skills were found in the saved résumé. You can write and save the draft yourself.';
+  await DB.prepare("UPDATE job_outreach SET subject = '', body = '', notice = ? WHERE listing_id = ?")
+    .bind(legacyNotice, id).run();
+
+  const recovered = await prepare(id);
+  assert.notEqual(recovered.revision, original.revision);
+  assert.equal(recovered.status, 'draft');
+  assert.match(recovered.subject, /Streaming Platform Engineer/);
+  assert.match(recovered.body, /Streaming Platform Engineer/);
+  assert.deepEqual(await view(id), recovered);
+  assert.equal(cases.draftRequests.length, 0);
+
+  cases.generate = () => ({ subject: 'A revised introduction', body: 'I would welcome a conversation about the role.' });
+  const regenerated = await success(call(at(id, 'regenerate'), { revision: recovered.revision, instructions: '  Keep it concise  ' }));
+  assert.notEqual(regenerated.revision, recovered.revision);
+  assert.equal(regenerated.subject, 'A revised introduction');
+  assert.equal(regenerated.body, 'I would welcome a conversation about the role.');
+  assert.deepEqual(await view(id), regenerated);
+  const request = cases.draftRequests.at(-1);
+  const input = JSON.parse(JSON.parse(request).input);
+  assert.equal(input.writingInstructions, 'Keep it concise');
+  assert.deepEqual(input.demonstratedSkills, []);
+  assert.doesNotMatch(request, /private@example\.test|Kafka Streams/);
+
+  const saved = await edit(regenerated, { subject: 'My saved subject', body: 'My saved message.' });
+  cases.generate = () => Response.json({ error: 'unavailable' }, { status: 503 });
+  assert.equal((await call(at(id, 'regenerate'), { revision: saved.revision })).status, 502);
+  assert.equal('writingInstructions' in JSON.parse(JSON.parse(cases.draftRequests.at(-1)).input), false);
+  assert.deepEqual(await view(id), saved);
+  assert.equal((await call(at(id, 'regenerate'), { revision: regenerated.revision })).status, 409);
+
+  const generating = Promise.withResolvers();
+  const paused = Promise.withResolvers();
+  cases.generate = async () => {
+    generating.resolve();
+    await paused.promise;
+    return { subject: 'Late generated subject', body: 'Late generated message.' };
+  };
+  const pending = call(at(id, 'regenerate'), { revision: saved.revision });
+  await generating.promise;
+  const edited = await edit(saved, { subject: 'Edited while generating', body: 'Keep this operator edit.' }).finally(() => paused.resolve());
+  assert.equal((await pending).status, 409);
+  assert.deepEqual(await view(id), edited);
+  assert.deepEqual(cases.lookups, []);
+  assert.equal(cases.oauthCalls, 0);
+  assert.deepEqual(cases.sends, []);
 });
 
 test('approval is exact, at one future instant, and one claim wins against cancellation', async t => {
