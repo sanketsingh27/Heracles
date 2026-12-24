@@ -58,7 +58,7 @@ export function JobTitlesField({ value, draft, onChange }: {
   function updateTitles(titles: string[], nextDraft: string) {
     const unique = [...new Map(titles.map(title => [roleKey(title), title])).values()];
     onChange(unique.join(', '), nextDraft);
-    setOpen(true);
+    setOpen(nextDraft.trim() !== '');
     setHighlighted(-1);
   }
 
@@ -112,6 +112,7 @@ export function JobTitlesField({ value, draft, onChange }: {
           <CloseButton size="sm" aria-label={`Remove ${title}`} onClick={() => {
             onChange(selected.filter(item => item !== title).join(', '), draft);
             input.current?.focus();
+            setOpen(false);
           }} />
         </Chip>
       </li>)}

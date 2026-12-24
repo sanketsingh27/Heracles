@@ -46,7 +46,7 @@ export function JobCityField({ filters, value, disabled, onChange }: {
     <Label>City</Label>
     <InputBase type="search" leadingIcon={RiMapPin2Line} placeholder="Any city" maxLength={100} />
     <Text slot="description" className="text-caption-1-regular text-text-secondary">
-      {country === 'IN' ? 'From saved jobs in this date range' : 'City suggestions are available for India'}
+      {country === 'IN' ? 'Selecting a city searches saved jobs.' : 'City suggestions are available for India'}
     </Text>
     <Popover className={`${MENU_POPOVER_SURFACE} ${MENU_POPOVER_COMPACT} jobs-city-options motion-reduce:transition-none`}>
       <ListBox<CityOption> className="outline-none" renderEmptyState={() => <span role="status" className="block px-2 py-1.5 text-body-2-regular text-text-secondary">

@@ -77,7 +77,7 @@ For company cases, Heracles calls only the draft API, even though the compose sc
 
 ### Rank open jobs
 
-On the **Jobs** board, choose **Add résumé**, paste your résumé text, and save. When you load listings, Heracles displays the jobs first and ranks open listings in batches of up to 25. Open a job to see its fit assessment and reason. Ranking does not need the Codex runner.
+On the **Jobs** board, choose **Add résumé** or **Edit résumé**. Paste your résumé text in the editor and save. Heracles shows the matching jobs first, then ranks open listings in batches of up to 25. Results show a fit label. Open a job and read **Résumé match** for the reason. Ranking does not need the Codex runner.
 
 Heracles saves fit decisions in the private database. It reuses a decision when the résumé and the job details used for ranking still match. In a batch with new or changed jobs, Heracles sends only those jobs and the résumé text to OpenAI. If you replace the résumé, Heracles deletes its old decisions.
 
@@ -85,7 +85,7 @@ Remove contact details before you save the résumé. Ranking stores no extra cop
 
 ### Draft a job outreach email
 
-Open a strong-fit job and choose **Draft outreach email**. A notification at the bottom shows progress while OpenAI drafts the email. Heracles saves the draft in **Outreach** without Monid or Gmail. Select **Open draft** in the notification to review and edit the saved email. If OpenAI cannot write the email, the notification explains why and lets you open the blank draft.
+Open a strong-fit job and choose **Draft outreach email**. The notification stays at the bottom of the job details. If you close the details, it moves to the bottom corner of the Jobs page. Heracles saves the draft in **Outreach** without Monid or Gmail. Select **Open draft** to review and edit the saved email. If OpenAI cannot write the email, the notification explains why and lets you open the blank draft.
 
 ### Find a recipient and schedule a job outreach email
 

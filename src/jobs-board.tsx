@@ -1,13 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { RiArrowRightSLine, RiBriefcaseLine, RiDatabase2Line, RiDownloadCloud2Line, RiExternalLinkLine, RiMapPin2Line, RiSearchLine } from '@remixicon/react';
+import {
+  RiArrowRightSLine, RiBriefcaseLine, RiDatabase2Line, RiDownloadCloud2Line, RiExternalLinkLine,
+  RiFileTextLine, RiMailAddLine, RiMapPin2Line, RiSearchLine,
+} from '@remixicon/react';
 import { Chip } from '@/components/base/badges/chip';
+import { Counter } from '@/components/base/badges/counter';
 import { Button, ButtonLink } from '@/components/base/buttons/button';
-import { CloseButton } from '@/components/base/buttons/close-button';
 import { Drawer, DrawerBody, DrawerFooter, DrawerHeader } from '@/components/base/drawer/drawer';
-import { Input, InputBase } from '@/components/base/input/input';
+import { InputBase } from '@/components/base/input/input';
 import { Label } from '@/components/base/input/label';
+import { Modal, ModalBody, ModalFooter, ModalHeader } from '@/components/base/modal/modal';
+import { Notification, NotificationViewport } from '@/components/base/notification/notification';
 import { Radio, RadioGroup } from '@/components/base/radio/radio';
+import { SearchField } from '@/components/base/search-field/search-field';
 import { Select, SelectItem } from '@/components/base/select/select';
 import { Spinner } from '@/components/base/spinner/spinner';
 import { Textarea } from '@/components/base/textarea/textarea';
@@ -80,15 +86,19 @@ function JobSource({ source }: { source: Source }) {
   const cached = source === 'sql';
   const Icon = cached ? RiDatabase2Line : RiDownloadCloud2Line;
   const label = cached ? 'Saved job' : 'Fetched from Treg';
-  return <span className="jobs-result-source" title={label}>
-    <Icon size={16} aria-hidden="true" />
-    <span className="sr-only">{label}</span>
+  return <span className="jobs-result-source">
+    <Icon size={14} aria-hidden="true" />
+    {label}
   </span>;
 }
 
 function JobStatus({ status }: { status: Row['status'] }) {
   const open = status === 'active';
-  return <Chip variant="caption" color={open ? 'lime' : 'neutral'}>{open ? 'Open' : 'Closed'}</Chip>;
+  return <Chip variant="caption" color={open ? 'lime' : 'soft'}>{open ? 'Open' : 'Closed'}</Chip>;
+}
+
+function JobFitChip({ decision }: { decision: FitResult['decision'] }) {
+  return <Chip variant="caption" color={decision === 'strong' ? 'blue' : 'soft'}>{fitLabels[decision]}</Chip>;
 }
 
 function postedLabel(date: string) {
@@ -172,21 +182,25 @@ function JobDetails({ row, fit, onClose, onDraft, drafting, draftNotice }: {
           <div><dt>Result source</dt><dd><JobSource source={row.source} /></dd></div>
           {detail.state === 'ready' && detail.listing.salary && <div><dt>Salary</dt><dd>{detail.listing.salary}</dd></div>}
         </dl>
-        {detail.state === 'ready' && <JobPlaces places={detail.listing.indiaPlaces} />}
-        {fit && <section aria-labelledby="job-fit-heading">
-          <h3 id="job-fit-heading">Why this ranking</h3>
-          <p className="jobs-description"><strong>{fitLabels[fit.decision]}</strong> · {fit.reason}</p>
-        </section>}
-        {detail.state === 'ready' && listing.status === 'active' && fit?.decision === 'strong' &&
+        {fit && <section className="jobs-fit-detail" aria-labelledby="job-fit-heading">
           <div className="jobs-actions">
-            <Button variant="secondary" aria-disabled={drafting} onClick={onDraft}>Draft outreach email</Button>
-          </div>}
+            <h3 id="job-fit-heading">Résumé match</h3>
+            <JobFitChip decision={fit.decision} />
+          </div>
+          <p className="jobs-description">{fit.reason}</p>
+          {detail.state === 'ready' && listing.status === 'active' && fit.decision === 'strong' &&
+            <div className="jobs-actions jobs-fit-actions">
+              <Button variant="secondary" leadingIcon={RiMailAddLine} aria-disabled={drafting} onClick={onDraft}>Draft outreach email</Button>
+              <p>Review the draft before it can be sent.</p>
+            </div>}
+        </section>}
         {detail.state === 'loading' && <p role="status" className="jobs-progress"><Spinner size="sm" aria-hidden />Loading job details…</p>}
         {detail.state === 'error' && <p role="alert" className="jobs-error">{detail.message}</p>}
         {detail.state === 'ready' && <section aria-labelledby="job-description-heading">
           <h3 id="job-description-heading">Job description</h3>
           <p className="jobs-description">{detail.listing.description ?? 'No description was provided.'}</p>
         </section>}
+        {detail.state === 'ready' && <JobPlaces places={detail.listing.indiaPlaces} />}
       </DrawerBody>
       {safeApply && <DrawerFooter className="jobs-drawer-footer">
         <ButtonLink
@@ -196,7 +210,7 @@ function JobDetails({ row, fit, onClose, onDraft, drafting, draftNotice }: {
           {listing.status === 'closed' ? 'View posting' : 'Apply'}
         </ButtonLink>
       </DrawerFooter>}
-      {draftNotice}
+      {draftNotice && <div className="mx-4 mt-2 shrink-0">{draftNotice}</div>}
     </Drawer>
   );
 }
@@ -206,7 +220,7 @@ export function JobsBoard() {
   const [resumeLoading, setResumeLoading] = useState(true);
   const [resumeError, setResumeError] = useState('');
   const [editingResume, setEditingResume] = useState(false);
-  const resumeButton = useRef<HTMLButtonElement>(null);
+  const searchForm = useRef<HTMLFormElement>(null);
   const [savingResume, setSavingResume] = useState(false);
   const [resumeLoadAttempt, setResumeLoadAttempt] = useState(0);
   const [checkpoint, setCheckpoint] = useState(readCheckpoint);
@@ -286,7 +300,6 @@ export function JobsBoard() {
   function closeResumeEditor() {
     setResumeError('');
     setEditingResume(false);
-    resumeButton.current?.focus();
   }
 
   async function saveResume(event: FormEvent<HTMLFormElement>) {
@@ -389,55 +402,64 @@ export function JobsBoard() {
   const rows = useMemo(() => results ? fitOrder(results.rows, fit.ranked) : [], [results, fit.ranked]);
   const ranking = fit.status.kind === 'running';
   const rankedCount = activeIds.reduce((count, id) => count + Number(fit.ranked.has(id)), 0);
-  const notification = (
-    <div className={draftNotice ? `jobs-draft-notice${selected ? '' : ' jobs-draft-notice-floating'}` : 'sr-only'}>
-      <div role="status" className="jobs-draft-notice-copy">
-        {draftNotice && <>
-          <p className="jobs-progress">
-            {draftNotice.kind === 'drafting' && <Spinner size="sm" aria-hidden />}
-            <span className={draftNotice.kind === 'error' ? 'jobs-error' : 'text-text-primary'}>
-              {draftNotice.kind === 'drafting' ? 'Drafting email with AI…' : draftNotice.message}
-            </span>
-          </p>
-          <p className="muted">{draftNotice.title}</p>
-        </>}
-      </div>
-      {draftNotice?.kind === 'ready' && <ButtonLink size="small" href={draftNotice.href}>{draftNotice.action}</ButtonLink>}
-      {draftNotice && draftNotice.kind !== 'drafting' && <CloseButton size="md" aria-label="Dismiss draft notification" onClick={() => setDraftNotice(null)} />}
-    </div>
+  const notification = draftNotice && (
+    <Notification
+      key={draftNotice.kind}
+      status={draftNotice.kind === 'drafting' ? 'information' : draftNotice.kind === 'error' ? 'error' : 'success'}
+      title={draftNotice.kind === 'drafting' ? 'Drafting email with AI…' : draftNotice.message}
+      description={draftNotice.title}
+      dismissible={draftNotice.kind !== 'drafting'}
+      closeLabel="Dismiss draft notification"
+      onDismiss={() => setDraftNotice(current => current === draftNotice ? null : current)}
+      actions={draftNotice.kind === 'ready' ? [{
+        label: draftNotice.action,
+        variant: 'primary',
+        onClick: () => { window.location.hash = draftNotice.href; },
+      }] : undefined}
+      className="wrap-anywhere"
+    />
   );
 
   return (
-    <main className="workspace jobs-board" id="jobs">
-      <header className="workspace-title">
-        <h1 className="text-title-1-semibold">Jobs</h1>
+    <main className="workspace jobs-board jobs-workspace" id="jobs">
+      <header className="workspace-title jobs-page-header">
+        <div>
+          <h1 className="text-title-1-semibold">Jobs</h1>
+          <p>Find openings, compare résumé matches, and draft outreach.</p>
+        </div>
         {resumeLoading ? <p className="jobs-progress" role="status"><Spinner size="sm" aria-hidden />Loading résumé…</p> :
           resumeError && !editingResume ? <div className="jobs-actions">
             <p className="jobs-error" role="alert">{resumeError}</p>
             <Button variant="secondary" onClick={() => setResumeLoadAttempt(value => value + 1)}>Retry loading résumé</Button>
-          </div> : <Button ref={resumeButton} variant="secondary" aria-expanded={editingResume} aria-disabled={savingResume}
-            onClick={() => {
-              if (savingResume) return;
-              if (editingResume) closeResumeEditor();
-              else setEditingResume(true);
-            }}
-          >{resume ? 'Edit résumé' : 'Add résumé'}</Button>}
+          </div> : <Button variant="secondary" leadingIcon={RiFileTextLine} aria-haspopup="dialog" onClick={event => {
+            event.currentTarget.focus({ preventScroll: true });
+            setEditingResume(true);
+          }}>{resume ? 'Edit résumé' : 'Add résumé'}</Button>}
       </header>
-      {editingResume && <form className="jobs-panel jobs-resume-form" aria-label="Résumé" onSubmit={saveResume}>
-        <Textarea name="resume" label="Résumé text" rows={4} autoFocus defaultValue={resume?.text ?? ''}
-          maxLength={FIT_RESUME_LIMIT} isReadOnly={savingResume} isRequired
-          hint="Heracles saves this résumé and sends it to OpenAI to rank open jobs. Remove contact details before saving." />
-        {resumeError && <p className="jobs-error" role="alert">{resumeError}</p>}
-        <div className="jobs-actions">
-          <Button type="submit" disabled={savingResume}>{savingResume ? 'Saving…' : 'Save résumé'}</Button>
+      <Modal size="lg" isOpen={editingResume} isDismissable={false} isKeyboardDismissDisabled={savingResume}
+        onOpenChange={open => { if (!open) closeResumeEditor(); }}>
+        <ModalHeader title={<span className="text-title-2-semibold">{resume ? 'Edit résumé' : 'Add résumé'}</span>}
+          description="Heracles saves this résumé and sends it to OpenAI to rank open jobs."
+          closeLabel="Close résumé editor" showCloseButton={!savingResume} />
+        <ModalBody>
+          <form id="jobs-resume-form" className="jobs-resume-form" onSubmit={saveResume}>
+            <Textarea name="resume" label="Résumé text" rows={9} autoFocus defaultValue={resume?.text ?? ''}
+              maxLength={FIT_RESUME_LIMIT} isReadOnly={savingResume} isRequired
+              hint="Remove contact details before saving." />
+            {resumeError && <p className="jobs-error" role="alert">{resumeError}</p>}
+          </form>
+        </ModalBody>
+        <ModalFooter>
           <Button variant="secondary" disabled={savingResume} onClick={closeResumeEditor}>Cancel</Button>
-        </div>
-      </form>}
-      <form className="jobs-panel jobs-filter-panel" onSubmit={submit}>
+          <Button type="submit" form="jobs-resume-form" disabled={savingResume}>{savingResume ? 'Saving…' : 'Save résumé'}</Button>
+        </ModalFooter>
+      </Modal>
+      <form ref={searchForm} className="jobs-panel jobs-filter-panel" onSubmit={submit} aria-labelledby="jobs-search-heading">
+        <h2 id="jobs-search-heading" className="text-headline-semibold">Search jobs</h2>
         <fieldset disabled={searching} className="jobs-controls">
           <legend className="sr-only">Source and job filters</legend>
           <RadioGroup
-            name="jobs-source" value={source} isDisabled={searching} orientation="horizontal"
+            name="jobs-source" value={source} isDisabled={searching} orientation="horizontal" aria-describedby="jobs-source-hint"
             onChange={value => {
               if (value === 'api') setCityField(emptyCity);
               setSource(value === 'sql' ? 'sql' : 'api');
@@ -448,10 +470,14 @@ export function JobsBoard() {
               <Radio value="api" className="jobs-source-option">Treg API</Radio>
               <Radio value="sql" className="jobs-source-option">Saved jobs</Radio>
             </div>
+            <p id="jobs-source-hint" className="jobs-source-hint">
+              {source === 'api' ? <>Fetch new listings. Up to <strong>{price(PAGE_SIZE * JOB_COST_USD)}</strong> per page.</> :
+                'Search listings already saved. No API charge.'}
+            </p>
           </RadioGroup>
           <div className="jobs-filters">
             <div className="jobs-native-field">
-              <Label htmlFor="jobs-from-date">From</Label>
+              <Label htmlFor="jobs-from-date">Posted from</Label>
               <InputBase
                 id="jobs-from-date" className="jobs-native-input" type="date" required
                 value={filters.fromDate} max={filters.toDate || undefined}
@@ -462,7 +488,7 @@ export function JobsBoard() {
               />
             </div>
             <div className="jobs-native-field">
-              <Label htmlFor="jobs-to-date">To</Label>
+              <Label htmlFor="jobs-to-date">Posted to</Label>
               <InputBase
                 id="jobs-to-date" className="jobs-native-input" type="date" required
                 value={filters.toDate} min={filters.fromDate || undefined}
@@ -484,15 +510,15 @@ export function JobsBoard() {
               setCityField(value);
               if (value.kind === 'selected') setSource('sql');
             }} />
-            <Input
-              label="Company name" type="search" leadingIcon={RiSearchLine} placeholder="Any company"
-              value={filters.company} maxLength={200} isDisabled={searching}
-              onChange={company => setFilters({ ...filters, company })}
-            />
             <JobTitlesField value={filters.title} draft={titleDraft} onChange={(title, draft) => {
               setFilters(current => ({ ...current, title }));
               setTitleDraft(draft);
             }} />
+            <SearchField label="Company name" shape="rounded" placeholder="e.g. Acme"
+              clearLabel="Clear company name" value={filters.company} maxLength={200} isDisabled={searching}
+              onChange={company => setFilters({ ...filters, company })}
+              onSubmit={() => searchForm.current?.requestSubmit()}
+            />
             <Select label="Employment type" value={filters.employmentType || 'any'} isDisabled={searching} onChange={value => {
               const type = employmentTypes.find(option => option === value);
               setFilters({ ...filters, employmentType: type ?? '' });
@@ -502,40 +528,45 @@ export function JobsBoard() {
             </Select>
           </div>
           <div className="jobs-actions jobs-filter-actions">
-            <Button type="submit" leadingIcon={RiSearchLine}>Search</Button>
+            <Button type="submit" leadingIcon={RiSearchLine}>{searching ? 'Searching…' : 'Search'}</Button>
             {!results && checkpoint && source === 'api' && <Button variant="secondary" onClick={() => {
               setFilters(checkpoint.filters);
               setTitleDraft('');
               setCityField(emptyCity);
               startSearch(checkpoint);
             }}>Resume last search</Button>}
-            {source === 'api' && <p className="muted">Up to {price(PAGE_SIZE * JOB_COST_USD)} per API page.</p>}
           </div>
         </fieldset>
       </form>
 
-      {error && <p className="jobs-error jobs-search-feedback" role="alert">{error}</p>}
-      {results && <section className="jobs-panel" aria-labelledby="jobs-results-heading">
+      <section className="jobs-panel jobs-results" aria-labelledby="jobs-results-heading">
         <header className="jobs-results-header">
-          <h2 id="jobs-results-heading">Results</h2>
+          <div className="jobs-results-title">
+            <h2 id="jobs-results-heading">Results</h2>
+            {results && <Counter aria-hidden="true" className="min-w-6 px-1.5 tabular-nums">{results.rows.length}</Counter>}
+          </div>
           <p className="jobs-progress" role="status">
             {busy && <Spinner size="sm" aria-hidden />}
-            <span>
-              {results.rows.length} {results.rows.length === 1 ? 'job' : 'jobs'} shown
-              {results.total !== null && ` · ${results.total} ${results.total === 1 ? 'match' : 'matches'}`}
-              {busy ? (stopRequested ? ' · Stopping after this page…' : ' · Loading…') : canPage && results.nextPage !== 0 ? ' · More results available' : ''}
-            </span>
+            {results && <span>
+              {busy ? (stopRequested ? 'Stopping after this page…' : 'Loading jobs…') :
+                results.total !== null && results.total !== results.rows.length ? `Showing ${results.rows.length} of ${results.total}` :
+                  `${results.rows.length} ${results.rows.length === 1 ? 'job' : 'jobs'} shown`}
+            </span>}
           </p>
         </header>
-        {results.rows.length === 0 && !busy && !error && <div className="jobs-empty">
+        {error && <p className="jobs-error jobs-search-feedback" role="alert">{error}</p>}
+        {filtersChanged && <p className="jobs-results-hint">Filters changed. Search again to update these results.</p>}
+        {rows.length === 0 && !error && <div className="jobs-empty">
           <span className="jobs-empty-icon"><RiBriefcaseLine size={22} aria-hidden /></span>
-          <p>No jobs match these filters.</p>
+          <h3>{busy ? 'Finding jobs' : results ? 'No matching jobs' : 'No results yet'}</h3>
+          <p>{busy ? (results?.search.source === 'sql' ? 'Checking saved jobs…' : 'Checking Treg…') :
+            results ? 'Try a wider date range or remove a filter.' : 'Choose a search source and set your filters to see jobs here.'}</p>
         </div>}
         {resume && activeIds.length > 0 && <div className="jobs-ranking-status">
           <p className="jobs-progress" role="status">
             {ranking && <Spinner size="sm" aria-hidden />}
-            {rankedCount} of {activeIds.length} open {activeIds.length === 1 ? 'job' : 'jobs'} ranked
-            {ranking && ' · Ranking…'}
+            {ranking ? `Ranking résumé matches (${rankedCount} of ${activeIds.length} open jobs)…` :
+              `Résumé matches ranked: ${rankedCount} of ${activeIds.length} open jobs`}
           </p>
           {fit.status.kind === 'failed' && <div className="jobs-actions">
             <p className="jobs-error" role="alert">{fit.status.error}</p>
@@ -553,11 +584,15 @@ export function JobsBoard() {
                 <span className="jobs-result-primary">
                   <span className="jobs-title">{row.title}</span>
                   <span className="muted">{[row.company, row.location].filter(Boolean).join(' · ')}</span>
-                  {match && <span className="jobs-fit-reason"><strong>{fitLabels[match.decision]}</strong> · {match.reason}</span>}
+                  <span className="jobs-result-meta">
+                    <time dateTime={row.postedOn}>{postedLabel(row.postedOn)}</time>
+                    <JobSource source={row.source} />
+                  </span>
                 </span>
-                <time className="jobs-result-date" dateTime={row.postedOn}>{postedLabel(row.postedOn)}</time>
-                <JobStatus status={row.status} />
-                <JobSource source={row.source} />
+                <span className="jobs-result-badges">
+                  <JobStatus status={row.status} />
+                  {match && <JobFitChip decision={match.decision} />}
+                </span>
                 <RiArrowRightSLine className="jobs-result-arrow" size={18} aria-hidden="true" />
               </button>
             </li>;
@@ -568,16 +603,16 @@ export function JobsBoard() {
             <Button variant="secondary" disabled={busy !== null || filtersChanged} onClick={() => void fetchPages(results, 1)}>{error ? 'Retry page' : 'Load more'}</Button>
             {canFetchRemaining && <Button variant="secondary" disabled={busy !== null || filtersChanged} aria-expanded={showQuote && !filtersChanged} aria-controls="jobs-bulk-quote" onClick={() => setShowQuote(value => !value)}>Fetch remaining</Button>}
             {busy === 'bulk' && <Button variant="secondary" disabled={stopRequested} onClick={() => { stopBulk.current = true; setStopRequested(true); }}>Stop after this page</Button>}
-            {filtersChanged && <p className="muted">Search to apply the current filters.</p>}
           </div>
           <div id="jobs-bulk-quote" hidden={!showQuote || filtersChanged} className="jobs-quote">
             <p>Fetch up to {quotedPages} more {quotedPages === 1 ? 'page' : 'pages'} for an estimated maximum of <strong>{quoteCost}</strong>. Any remaining pages can be fetched in another batch.</p>
             <Button onClick={() => void fetchPages(results, quotedPages, true)}>Start fetch</Button>
           </div>
         </footer>}
-      </section>}
+      </section>
       {selected ? <JobDetails key={selected.id} row={selected} fit={fit.ranked.get(selected.id)} onClose={() => setSelected(null)}
-        onDraft={() => void draftEmail(selected)} drafting={draftNotice?.kind === 'drafting'} draftNotice={notification} /> : notification}
+        onDraft={() => void draftEmail(selected)} drafting={draftNotice?.kind === 'drafting'} draftNotice={notification} /> :
+        notification && <NotificationViewport position="bottom-end" aria-label="Draft notifications">{notification}</NotificationViewport>}
     </main>
   );
 }
